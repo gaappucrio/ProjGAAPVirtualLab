@@ -94,11 +94,11 @@ function reynoldsFromFlow(flowLps, diameterM, areaM2, density, viscosityPaS) {
 }
 
 /**
- * Fator de atrito de Churchill (1977), válido em todos os regimes. Usado
- * na transição, com os mesmos limites do DWSIM
- * (FlowPackageBaseClass.FrictionFactor: 64/Re < 2100, Churchill até 4000).
+ * Fator de atrito de Churchill (1977), válido em todos os regimes. É a fórmula
+ * que o DWSIM usa entre Re 2100 e 4000
+ * (FlowPackageBaseClass.FrictionFactor).
  */
-function churchillFrictionFactor(reynolds, relativeRoughness) {
+export function churchillFrictionFactor(reynolds, relativeRoughness) {
     const a = Math.pow(8 / reynolds, 12);
     const b = Math.pow(
         2.457 * Math.log(1 / (Math.pow(7 / reynolds, 0.9) + (0.27 * relativeRoughness))),
@@ -109,22 +109,54 @@ function churchillFrictionFactor(reynolds, relativeRoughness) {
 }
 
 /**
- * Fator de atrito de Darcy: 64/Re no laminar, Churchill na transição e
- * Swamee-Jain no turbulento (em Re = 4000 os dois diferem < 0,1%).
+ * Fator de atrito de Chen (1979), explícito, a fórmula do DWSIM para Re > 4000
+ * (FlowPackageBaseClass.FrictionFactor).
+ */
+export function chenFrictionFactor(reynolds, relativeRoughness) {
+    const a1 = Math.log10(
+        (Math.pow(relativeRoughness, 1.1096) / 2.8257) + Math.pow(5.8506 / reynolds, 0.8961)
+    );
+    const b1 = -2 * Math.log10((relativeRoughness / 3.7065) - ((5.0452 * a1) / reynolds));
+    return Math.pow(1 / b1, 2);
+}
+
+// Faixas de suavização entre as fórmulas vizinhas (o DWSIM troca de fórmula em degrau em Re 2100 e 4000).
+const BLEND_LAMINAR_TO_CHURCHILL = [2000, 2300];
+const BLEND_CHURCHILL_TO_CHEN = [3500, 4500];
+const MAX_FRICTION_FACTOR = 0.15;
+
+// Smoothstep (3t² − 2t³): vale 0 em lo e 1 em hi, com derivada nula nas duas pontas (continuidade C1).
+function smoothstep(reynolds, [low, high]) {
+    const t = Math.min(1, Math.max(0, (reynolds - low) / (high - low)));
+    return t * t * (3 - (2 * t));
+}
+
+/**
+ * Fator de atrito de Darcy, as mesmas fórmulas do DWSIM: 64/Re (Re < 2100),
+ * Churchill (2100 a 4000) e Chen (Re > 4000). Os degraus do DWSIM em 2100 e 4000
+ * são suavizados com smoothstep (C1) em Re 2000–2300 (64/Re → Churchill) e
+ * 3500–4500 (Churchill → Chen); fora dessas faixas o valor é idêntico ao do DWSIM.
+ * Os degraus faziam o Newton do solver oscilar quando o Re cruzava a fronteira.
+ * Teto de 0,15 fora do laminar.
  */
 export function darcyFrictionFactor(reynolds, relativeRoughness) {
     if (!Number.isFinite(reynolds) || !(reynolds > 1e-9)) return DEFAULT_PIPE_FRICTION;
-    if (reynolds < 2100) return 64 / reynolds;
+    if (reynolds < BLEND_LAMINAR_TO_CHURCHILL[0]) return 64 / reynolds;
 
-    if (reynolds < 4000) {
-        return Math.min(churchillFrictionFactor(reynolds, relativeRoughness), 0.15);
+    let factor;
+    if (reynolds < BLEND_LAMINAR_TO_CHURCHILL[1]) {
+        const weight = smoothstep(reynolds, BLEND_LAMINAR_TO_CHURCHILL);
+        factor = ((1 - weight) * (64 / reynolds)) + (weight * churchillFrictionFactor(reynolds, relativeRoughness));
+    } else if (reynolds <= BLEND_CHURCHILL_TO_CHEN[0]) {
+        factor = churchillFrictionFactor(reynolds, relativeRoughness);
+    } else if (reynolds < BLEND_CHURCHILL_TO_CHEN[1]) {
+        const weight = smoothstep(reynolds, BLEND_CHURCHILL_TO_CHEN);
+        factor = ((1 - weight) * churchillFrictionFactor(reynolds, relativeRoughness))
+            + (weight * chenFrictionFactor(reynolds, relativeRoughness));
+    } else {
+        factor = chenFrictionFactor(reynolds, relativeRoughness);
     }
-
-    const turbulent = 0.25 / Math.pow(
-        Math.log10((relativeRoughness / 3.7) + (5.74 / Math.pow(reynolds, 0.9))),
-        2
-    );
-    return Math.min(turbulent, 0.15);
+    return Math.min(factor, MAX_FRICTION_FACTOR);
 }
 
 /**

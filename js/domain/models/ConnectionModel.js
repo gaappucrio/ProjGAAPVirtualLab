@@ -16,6 +16,16 @@ function nextConnectionId() {
     return id;
 }
 
+// Ao reutilizar um id explicito (importacao/restauracao), avanca o contador para evitar ids duplicados.
+function registerExplicitConnectionId(id) {
+    const match = /^conn-(\d+)$/.exec(String(id ?? ''));
+    if (!match) return;
+    const sequence = Number(match[1]);
+    if (Number.isFinite(sequence) && sequence + 1 > nextConnectionSequence) {
+        nextConnectionSequence = sequence + 1;
+    }
+}
+
 function normalizeEndpoint(endpoint, fallbackType) {
     const normalized = endpoint || {};
     return {
@@ -62,6 +72,7 @@ export class ConnectionModel {
         lastResolvedFlowLps = 0
     }) {
         this.id = id;
+        registerExplicitConnectionId(id);
         this.sourceId = sourceId;
         this.targetId = targetId;
         this.sourceEndpoint = normalizeEndpoint(sourceEndpoint, 'out');

@@ -4,9 +4,97 @@ import { createWorkspaceSnapshot, restoreWorkspaceSnapshot } from '../controller
 import { getComponentDefinition } from '../registry/ComponentDefinitionRegistry.js';
 import { applyComponentClipboardSnapshot, cloneSnapshotValue } from '../controllers/ClipboardController.js';
 import { ConnectionModel } from '../../domain/models/ConnectionModel.js';
+import { DEFAULT_PIPE_SCHEMATIC_LENGTH_M } from '../../domain/units/HydraulicUnits.js';
+import { getUnitPreferences, setUnitPreference } from '../units/DisplayUnits.js';
 
 export const FLOWCHART_DOCUMENT_TYPE = 'gaap-virtual-lab-flowchart';
-const FLOWCHART_DOCUMENT_VERSION = 1;
+// Versões do documento:
+//  1 - formato original (sem unidades; campos de componente acrescentados ao longo do tempo).
+//  2 - inclui as preferências de unidade (`units`) e passa pelo passo de migração v1 -> v2.
+// Campos opcionais não exigem nova versão: `snapshot.estadoControleNivel` (estado do PI do tanque, v2) ausente
+// abre com o PI zerado, que é exatamente o comportamento anterior; ver applyComponentClipboardSnapshot.
+export const FLOWCHART_DOCUMENT_VERSION = 2;
+
+function setIfMissing(properties, key, value) {
+    if (!(key in properties)) properties[key] = value;
+}
+
+// Passo v1 -> v2: campos que arquivos antigos não gravam recebem o valor que o comportamento da época
+// implicava, e não o padrão atual do componente (que pode ser outro). Só preenche o que está ausente:
+// um arquivo v1 recente, que já traz o campo, não é alterado.
+const COMPONENT_V1_DEFAULTS = {
+    valve: (properties) => {
+        // Antes da opção, a perda de estrangulamento (1/f - 1) sempre entrava no K da válvula.
+        setIfMissing(properties, 'considerarPerdaEstrangulamento', true);
+        setIfMissing(properties, 'unidadeCoeficienteVazao', 'cv');
+        setIfMissing(properties, 'atrasoAtuadorS', 0);
+    },
+    pump: (properties) => {
+        setIfMissing(properties, 'modoCurva', 'curva');
+    },
+    tank: (properties) => {
+        // Arquivos antigos: tanque aberto, com coluna de líquido, perdas nos bocais ligadas e sem PSV.
+        setIfMissing(properties, 'tipoTanque', 'atmosferico');
+        setIfMissing(properties, 'considerarPerdasBocais', true);
+        setIfMissing(properties, 'considerarColunaLiquido', true);
+        setIfMissing(properties, 'usarGeometriaBocal', false);
+        setIfMissing(properties, 'pressaoAlivioBar', null);
+    },
+    sink: (properties) => {
+        setIfMissing(properties, 'usarGeometriaBocal', false);
+    },
+    heat_exchanger: (properties) => {
+        // Só havia um K (valia para as duas correntes), sem fator F e com a temperatura de saída instantânea
+        // (volume interno 0 desliga o atraso de primeira ordem).
+        if ('perdaLocalK' in properties) setIfMissing(properties, 'perdaLocal2K', properties.perdaLocalK);
+        setIfMissing(properties, 'fatorF', 1);
+        setIfMissing(properties, 'volumeInternoL', 0);
+        setIfMissing(properties, 'tipoPerfilGrafico', 'position');
+    }
+};
+
+function migrateV1ToV2(document) {
+    const workspace = document.workspace;
+
+    (workspace.components || []).forEach((entry) => {
+        const snapshot = entry?.snapshot;
+        const applyDefaults = COMPONENT_V1_DEFAULTS[snapshot?.type];
+        if (!applyDefaults) return;
+        if (!snapshot.properties || typeof snapshot.properties !== 'object') snapshot.properties = {};
+        applyDefaults(snapshot.properties);
+    });
+
+    (workspace.connections || []).forEach((connection) => {
+        // Formato antigo: trecho esquemático fixo de 1 m + comprimento extra digitado.
+        if (!('comprimentoM' in connection) && Number.isFinite(Number(connection.extraLengthM))) {
+            connection.comprimentoM = DEFAULT_PIPE_SCHEMATIC_LENGTH_M + Math.max(0, Number(connection.extraLengthM));
+        }
+        delete connection.extraLengthM;
+    });
+
+    // Arquivo v1 não guarda unidades: ao abrir, as preferências atuais do usuário ficam como estão.
+    delete document.units;
+    return document;
+}
+
+// Um passo por versão: MIGRATIONS[n] leva o documento da versão n para n + 1.
+const MIGRATIONS = {
+    1: migrateV1ToV2
+};
+
+export function migrateFlowchartDocument(document) {
+    let version = Number.isInteger(document?.version) && document.version >= 1 ? document.version : 1;
+    if (version > FLOWCHART_DOCUMENT_VERSION) {
+        throw new Error(`Arquivo de fluxograma da versao ${version}, mais nova que a suportada (${FLOWCHART_DOCUMENT_VERSION}).`);
+    }
+
+    while (version < FLOWCHART_DOCUMENT_VERSION) {
+        document = MIGRATIONS[version](document);
+        version += 1;
+        document.version = version;
+    }
+    return document;
+}
 
 function cloneJsonValue(value) {
     return JSON.parse(JSON.stringify(value));
@@ -53,6 +141,7 @@ export function createFlowchartDocument(engine, { name = 'Fluxograma GAAP' } = {
         exportedAt: new Date().toISOString(),
         language: getLanguage(),
         app: 'GAAP Virtual Lab',
+        units: getUnitPreferences(),
         workspace,
         analysis: summarizeNetworkAnalysis(analysis)
     };
@@ -81,24 +170,31 @@ function assertWorkspaceShape(workspace) {
 }
 
 export function parseFlowchartDocument(payload) {
-    const document = typeof payload === 'string' ? JSON.parse(payload) : cloneJsonValue(payload);
-    const workspace = document?.type === FLOWCHART_DOCUMENT_TYPE
-        ? document.workspace
-        : document;
+    const parsed = typeof payload === 'string' ? JSON.parse(payload) : cloneJsonValue(payload);
+    const isDocument = parsed?.type === FLOWCHART_DOCUMENT_TYPE;
+    // Workspace solto (sem envelope) é o formato original: versão 1.
+    const document = isDocument
+        ? parsed
+        : {
+            type: FLOWCHART_DOCUMENT_TYPE,
+            version: 1,
+            name: 'Fluxograma importado',
+            workspace: parsed
+        };
 
-    assertWorkspaceShape(workspace);
+    assertWorkspaceShape(document.workspace);
+    migrateFlowchartDocument(document);
 
     return {
-        document: document?.type === FLOWCHART_DOCUMENT_TYPE
-            ? document
-            : {
-                type: FLOWCHART_DOCUMENT_TYPE,
-                version: FLOWCHART_DOCUMENT_VERSION,
-                name: 'Fluxograma importado',
-                workspace
-            },
-        workspace
+        document,
+        workspace: document.workspace
     };
+}
+
+// Aplica as unidades salvas no arquivo; sem `units` (arquivo v1) as preferências atuais permanecem.
+function applyDocumentUnits(units) {
+    if (!units || typeof units !== 'object') return;
+    Object.entries(units).forEach(([category, unitId]) => setUnitPreference(category, unitId));
 }
 
 function loadWorkspaceIntoEngine(engine, workspace) {
@@ -107,6 +203,8 @@ function loadWorkspaceIntoEngine(engine, workspace) {
     if (engine.isRunning) engine.stop();
     engine.clear();
     engine.setUsarAlturaRelativa?.(workspace.config?.usarAlturaRelativa === true);
+    engine.setUsarNpshaRealista?.(workspace.config?.usarNpshaRealista === true);
+    engine.setUsarAtuadorBancadaReal?.(workspace.config?.usarAtuadorBancadaReal === true);
 
     const componentsById = new Map();
 
@@ -156,6 +254,8 @@ export function restoreFlowchartDocument(engine, payload, { undoManager } = {}) 
     const restored = hasDomCanvas
         ? restoreWorkspaceSnapshot(engine, workspace, { undoManager })
         : loadWorkspaceIntoEngine(engine, workspace);
+
+    if (restored) applyDocumentUnits(doc?.units);
 
     return {
         restored,

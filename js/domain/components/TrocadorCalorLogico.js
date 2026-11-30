@@ -13,6 +13,9 @@ const TEMPERATURA_SERVICO_PADRAO_C = 80;
 const UA_PADRAO_W_K = 2500;
 const AREA_PADRAO_M2 = 1.0;
 const PERDA_LOCAL_PADRAO_K = 0;
+// Fator de correção F da LMTD (Q = UA·F·LMTD). 1 = contracorrente puro; menor que 1 para arranjos multipasse/cruzados.
+const FATOR_F_PADRAO = 1.0;
+const FATOR_F_MINIMO = 0.05;
 // Sem limitador artificial por padrão: a efetividade vem só do ε-NTU, mantendo Q = UA·F_T·LMTD.
 // Valores menores continuam disponíveis como limite opcional (ex.: incrustação).
 const EFETIVIDADE_MAXIMA_PADRAO = 1.0;
@@ -69,6 +72,9 @@ export class TrocadorCalorLogico extends ComponenteFisico {
         this.uaWPorK = UA_PADRAO_W_K;
         this.areaM2 = AREA_PADRAO_M2;
         this.perdaLocalK = PERDA_LOCAL_PADRAO_K;
+        // K da corrente 2 (perdaLocalK vale para a corrente 1).
+        this.perdaLocal2K = PERDA_LOCAL_PADRAO_K;
+        this.fatorF = FATOR_F_PADRAO;
         this.efetividadeMaxima = EFETIVIDADE_MAXIMA_PADRAO;
         this.volumeInternoL = VOLUME_INTERNO_PADRAO_L;
         this.fluxoReal = 0;
@@ -146,11 +152,19 @@ export class TrocadorCalorLogico extends ComponenteFisico {
         }
     }
 
-    getParametrosHidraulicos() {
+    getParametrosHidraulicos(streamId = 1) {
+        const k = streamId === 2 ? this.perdaLocal2K : this.perdaLocalK;
         return {
             hydraulicAreaM2: this.getAreaConexaoM2(),
-            localLossCoeff: Math.max(0, numeroSeguro(this.perdaLocalK, PERDA_LOCAL_PADRAO_K))
+            localLossCoeff: Math.max(0, numeroSeguro(k, PERDA_LOCAL_PADRAO_K))
         };
+    }
+
+    // Valor sempre em (0, 1], mesmo que o campo seja gravado diretamente (arquivo antigo/inválido).
+    getFatorF() {
+        const fator = Number(this.fatorF);
+        if (!Number.isFinite(fator) || fator <= 0) return FATOR_F_PADRAO;
+        return Math.min(1, fator);
     }
 
     isContracorrente(engine = null) {
@@ -257,22 +271,24 @@ export class TrocadorCalorLogico extends ComponenteFisico {
     _calcularTrocaComCp(fluido1, vazao1, fluido2, vazao2, modo, cpCorrente1, cpCorrente2) {
         const t1 = numeroSeguro(fluido1?.temperatura, 25);
         const t2 = (fluido2 && vazao2 > EPSILON_FLOW) ? numeroSeguro(fluido2.temperatura, 25) : this.temperaturaServicoC;
-        const ua = this.uaWPorK;
+        const fatorF = this.getFatorF();
+        // Q = UA·F·LMTD equivale, em contracorrente, a usar UA·F no ε-NTU.
+        const ua = this.uaWPorK * fatorF;
 
         const isDual = this.temDuasCorrentesConectadas();
         const modoEfetivo = !isDual ? 'contracorrente' : modo;
 
         if (ua <= 0) {
-            return { t1Out: t1, t2Out: t2, duty: 0, ef: 0, dt1: 0, dt2: 0, modo: modoEfetivo, maxHeat: 0, lmtd: 0, ft: 1.0, minDt: 0 };
+            return { t1Out: t1, t2Out: t2, duty: 0, ef: 0, dt1: 0, dt2: 0, modo: modoEfetivo, maxHeat: 0, lmtd: 0, ft: fatorF, minDt: 0 };
         }
 
         if (isDual) {
             if (vazao1 <= EPSILON_FLOW || vazao2 <= EPSILON_FLOW) {
-                return { t1Out: t1, t2Out: t2, duty: 0, ef: 0, dt1: 0, dt2: 0, modo: modoEfetivo, maxHeat: 0, lmtd: 0, ft: 1.0, minDt: 0 };
+                return { t1Out: t1, t2Out: t2, duty: 0, ef: 0, dt1: 0, dt2: 0, modo: modoEfetivo, maxHeat: 0, lmtd: 0, ft: fatorF, minDt: 0 };
             }
         } else {
             if (vazao1 <= EPSILON_FLOW && vazao2 <= EPSILON_FLOW) {
-                return { t1Out: t1, t2Out: t2, duty: 0, ef: 0, dt1: 0, dt2: 0, modo: modoEfetivo, maxHeat: 0, lmtd: 0, ft: 1.0, minDt: 0 };
+                return { t1Out: t1, t2Out: t2, duty: 0, ef: 0, dt1: 0, dt2: 0, modo: modoEfetivo, maxHeat: 0, lmtd: 0, ft: fatorF, minDt: 0 };
             }
             if (vazao1 <= EPSILON_FLOW && vazao2 > EPSILON_FLOW) {
                 const cp2 = Math.max(1, numeroSeguro(cpCorrente2, DEFAULT_FLUID_SPECIFIC_HEAT_JKGK));
@@ -280,7 +296,7 @@ export class TrocadorCalorLogico extends ComponenteFisico {
                 const m2 = lpsToM3s(vazao2) * den2;
                 const c2 = m2 * cp2;
                 if (c2 <= 0) {
-                    return { t1Out: t1, t2Out: t2, duty: 0, ef: 0, dt1: 0, dt2: 0, modo: modoEfetivo, maxHeat: 0, lmtd: 0, ft: 1.0, minDt: 0 };
+                    return { t1Out: t1, t2Out: t2, duty: 0, ef: 0, dt1: 0, dt2: 0, modo: modoEfetivo, maxHeat: 0, lmtd: 0, ft: fatorF, minDt: 0 };
                 }
                 const ntu = ua / c2;
                 const efetividade = clamp(1 - Math.exp(-ntu), 0, this.efetividadeMaxima);
@@ -307,7 +323,7 @@ export class TrocadorCalorLogico extends ComponenteFisico {
                     modo: 'contracorrente',
                     maxHeat,
                     lmtd: lmtdCalc.lmtd,
-                    ft: lmtdCalc.ft,
+                    ft: fatorF,
                     minDt: lmtdCalc.minDt
                 };
             }
@@ -402,7 +418,7 @@ export class TrocadorCalorLogico extends ComponenteFisico {
             modo: modoEfetivo,
             maxHeat,
             lmtd: lmtdCalc.lmtd,
-            ft: lmtdCalc.ft,
+            ft: fatorF,
             minDt: lmtdCalc.minDt
         };
     }
@@ -533,6 +549,19 @@ export class TrocadorCalorLogico extends ComponenteFisico {
         this._notificarEstado(true);
     }
 
+    setPerdaLocal2(valor) {
+        const numero = Number(valor);
+        this.perdaLocal2K = clamp(Number.isFinite(numero) ? numero : this.perdaLocal2K, 0, 100);
+        this._notificarEstado(true);
+    }
+
+    setFatorF(valor) {
+        const numero = Number(valor);
+        this.fatorF = clamp(Number.isFinite(numero) ? numero : this.fatorF, FATOR_F_MINIMO, 1);
+        this._notificarEstado(true);
+        return this.fatorF;
+    }
+
     setEfetividadeMaxima(valorPercentual) {
         const numero = Number(valorPercentual);
         const percentual = clamp(Number.isFinite(numero) ? numero : this.efetividadeMaxima * 100, 0, 100);
@@ -610,7 +639,7 @@ export class TrocadorCalorLogico extends ComponenteFisico {
         const f2 = this.getFluidoEntradaMisturadoPorPorta('in2');
         
         const resultado = this.calcularTrocaTermicaGlobal(f1, this.vazao1Lps, f2, this.vazao2Lps);
-        const parametros = this.getParametrosHidraulicos();
+        const parametros = this.getParametrosHidraulicos(1);
 
         this.temperaturaEntradaC = f1?.temperatura ?? 25;
         this.temperaturaEntrada2C = (f2 && this.vazao2Lps > EPSILON_FLOW) ? f2.temperatura : (f2?.temperatura ?? this.temperaturaServicoC);
@@ -637,11 +666,12 @@ export class TrocadorCalorLogico extends ComponenteFisico {
             f1?.densidade || DEFAULT_FLUID_DENSITY_KG_M3,
             parametros.localLossCoeff
         );
+        const parametros2 = this.getParametrosHidraulicos(2);
         this.deltaP2AtualBar = pressureLossFromFlow(
             this.vazao2Lps,
-            parametros.hydraulicAreaM2,
+            parametros2.hydraulicAreaM2,
             f2?.densidade || DEFAULT_FLUID_DENSITY_KG_M3,
-            parametros.localLossCoeff
+            parametros2.localLossCoeff
         );
         this.pressaoEntrada1AtualBar = this.getPressaoEntradaPortaBar('in1');
         this.pressaoEntrada2AtualBar = this.getPressaoEntradaPortaBar('in2');

@@ -6,6 +6,14 @@
 // que o próprio DWSIM gravou no XML. Não faz parte do `npm test`: o placar mede o quanto o
 // GAAP ainda se afasta do DWSIM e deve virar teste quando tudo estiver dentro da tolerância.
 //
+// O placar separa três grupos para não ser circular:
+//   - resultado: grandeza que o solver do GAAP calcula (pressões, ΔP, NPSH, calor, temperaturas e
+//     vazões que não são impostas pela fonte);
+//   - imposta: vazão que no DWSIM é fixada pela vazão da corrente de entrada (o teto copiado para a fonte
+//     do GAAP). Conferi-la só diz se o GAAP consegue escoar a vazão imposta; fica fora do placar de resultados;
+//   - entrada: parâmetro que o importador copia do DWSIM (vazão máxima, pressão da fonte, pressão do dreno).
+// Cada planta roda com dt = 0,1 s e com dt = 1/60 s; resultados que diferem entre os dois passos são ❌.
+//
 // Uso: npm run validar:dwsim [-- arquivo.dwxmz ...]
 
 import fs from 'node:fs';
@@ -26,6 +34,8 @@ const PLANTAS_DIR = path.resolve('Testes/plantas dwsim');
 const PRESSAO_ATMOSFERICA_PA = 101325;
 const PA_TO_BAR = 1e-5;
 const DT_S = 0.1;
+// Passo de um frame a 60 Hz: o resultado do regime permanente não pode depender do dt.
+const DT_ALTERNATIVO_S = 1 / 60;
 const TEMPO_MAXIMO_S = 1800;
 
 // Tolerâncias: relativa (2%) com piso absoluto por unidade, para grandezas próximas de zero.
@@ -37,12 +47,9 @@ const PRESSAO_ATMOSFERICA_BAR = PRESSAO_ATMOSFERICA_PA * 1e-5;
 const VAZAO_NULA_LPS = 0.01;
 // Densidade abaixo da qual a corrente do DWSIM é gás/vapor (líquidos usuais ficam acima de 500 kg/m³).
 const DENSIDADE_MINIMA_LIQUIDO_KG_M3 = 100;
-// Erro de interpolação da carga no DWSIM acima do qual a ilha da bomba tem vazões não comparáveis
-// (com curva plana, 0,05% de carga já move a vazão perto de 1%).
+// Erro de interpolação da carga no DWSIM acima do qual vale a pena quantificar o efeito sobre a vazão
+// (com curva plana, 0,05% de carga já move a vazão perto de 1%). Só vira ❓ se a conta explicar a diferença.
 const LIMIAR_ERRO_INTERPOLACAO = 5e-4;
-// Grandezas que o erro de carga desloca: as vazões da ilha, o ΔP da bomba e o NPSH (que depende
-// da vazão). As pressões continuam julgadas, pois as fronteiras são as mesmas do DWSIM.
-const GRANDEZAS_AFETADAS_PELA_CURVA = new Set(['vazaoLps', 'vazaoSaidaLps', 'deltaPBar', 'npshDisponivelM']);
 const TOLERANCIA_ABSOLUTA = {
     'L/s': 0.01,
     bar: 0.005,
@@ -143,6 +150,62 @@ function erroInterpolacaoBomba(sim) {
     return suave > 0 ? (interpolarFloaterHormann(x, y, 0, vazaoM3s) - suave) / suave : null;
 }
 
+// Refaz o ponto de operação da bomba com a curva suave (d = 3) no lugar da avaliação ondulada do DWSIM.
+// O sistema (tubos, válvulas, contornos) é o mesmo nos dois programas: seu trecho local é a reta que passa
+// pelo ponto do DWSIM (vazão, carga que o próprio DWSIM avaliou) e pelo do GAAP (vazão, carga do GAAP).
+// A interseção dessa reta com a curva suave é a vazão que o DWSIM teria sem o erro de interpolação.
+// Devolve null se faltam dados ou se não há interseção.
+function explicacaoCurvaBomba(sim, deltaPGaapBar, vazaoGaapLps) {
+    const curva = filho(filho(sim, 'PumpCurveSet'), 'CurveHead');
+    if (String(filho(curva, 'Enabled')?.textContent).trim() !== 'true') return null;
+    if (String(filho(curva, 'xunit')?.textContent).trim() !== 'm3/s') return null;
+    const xs = itensCurva(curva, 'X');
+    const ys = itensCurva(curva, 'Y');
+    const vazaoDwsimM3s = numeroFilho(sim, 'CurveFlow');
+    const deltaPDwsimPa = numeroFilho(sim, 'PressureIncrease');
+    if (xs.length < 5 || xs.length !== ys.length || !(vazaoDwsimM3s > 0) || !(deltaPDwsimPa > 0)) return null;
+    const ordem = xs.map((_, indice) => indice).sort((a, b) => xs[a] - xs[b]);
+    const x = ordem.map((indice) => xs[indice]);
+    const y = ordem.map((indice) => ys[indice]);
+
+    // O DWSIM grava ΔP = ρ·g·H(Q) com a H avaliada pelo interpolante ondulado: isso dá o ρ·g efetivo.
+    const cargaDwsimM = interpolarFloaterHormann(x, y, 0, vazaoDwsimM3s);
+    const rhoGPaPorM = deltaPDwsimPa / cargaDwsimM;
+    const vazaoGaapM3s = vazaoGaapLps / 1000;
+    const cargaGaapM = (deltaPGaapBar / PA_TO_BAR) / rhoGPaPorM;
+    if (!(rhoGPaPorM > 0) || !(vazaoGaapM3s > 0) || Math.abs(vazaoGaapM3s - vazaoDwsimM3s) < 1e-9) return null;
+
+    const inclinacaoSistema = (cargaGaapM - cargaDwsimM) / (vazaoGaapM3s - vazaoDwsimM3s);
+    const sistema = (q) => cargaDwsimM + inclinacaoSistema * (q - vazaoDwsimM3s);
+    const diferenca = (q) => interpolarFloaterHormann(x, y, 3, q) - sistema(q);
+
+    const minimo = Math.max(x[0] * 1.0001 + 1e-12, 0.5 * Math.min(vazaoGaapM3s, vazaoDwsimM3s));
+    const maximo = Math.min(x[x.length - 1] * 0.9999, 1.5 * Math.max(vazaoGaapM3s, vazaoDwsimM3s));
+    if (!(maximo > minimo)) return null;
+    // Varre o intervalo atrás de mudanças de sinal e refina por bisseção a raiz mais próxima da vazão do GAAP.
+    const passos = 400;
+    let melhor = null;
+    for (let i = 0; i < passos; i += 1) {
+        let a = minimo + ((maximo - minimo) * i) / passos;
+        let b = minimo + ((maximo - minimo) * (i + 1)) / passos;
+        let fa = diferenca(a);
+        const fb = diferenca(b);
+        if (!Number.isFinite(fa) || !Number.isFinite(fb) || fa * fb > 0) continue;
+        for (let k = 0; k < 60; k += 1) {
+            const meio = (a + b) / 2;
+            const fm = diferenca(meio);
+            if (fa * fm <= 0) b = meio; else { a = meio; fa = fm; }
+        }
+        const raiz = (a + b) / 2;
+        if (melhor === null || Math.abs(raiz - vazaoGaapM3s) < Math.abs(melhor - vazaoGaapM3s)) melhor = raiz;
+    }
+    if (melhor === null) return null;
+    return {
+        vazaoEstrelaM3s: melhor,
+        deltaPEstrelaPa: sistema(melhor) * rhoGPaPorM
+    };
+}
+
 // Ilhas do fluxograma: nomes de objetos ligados por conectores (correntes, canos, equipamentos).
 function ilhasDwsim(graphicObjects) {
     const pai = new Map();
@@ -236,7 +299,7 @@ function referenciasDwsim(parsed) {
             return densidade !== null && densidade !== undefined && densidade < DENSIDADE_MINIMA_LIQUIDO_KG_M3;
         });
 
-        referencias.push({ nome: gObj.name, tag: gObj.tag, tipo, valores, faseVapor, erroInterpolacao });
+        referencias.push({ nome: gObj.name, tag: gObj.tag, tipo, valores, faseVapor, erroInterpolacao, sim });
     });
 
     return referencias;
@@ -299,6 +362,8 @@ function valoresGaap(tipo, comp) {
 // "resultado" = grandeza que o solver do GAAP calcula. No modo estacionário o DWSIM especifica
 // vazão e pressão da carga e calcula as pressões a jusante; o GAAP é dirigido por pressão, então
 // recebe a pressão final do DWSIM como contorno do dreno e precisa reproduzir a vazão.
+// Uma vazão "resultado" cujo valor no DWSIM é o teto de uma fonte da mesma ilha vira "imposta"
+// (ver classificarDado): é o número que o importador copiou, não um resultado do solver.
 const GRANDEZAS = {
     vazaoLps: ['Vazão', 'L/s', 'resultado'],
     vazaoSaidaLps: ['Vazão de saída', 'L/s', 'resultado'],
@@ -317,6 +382,16 @@ const GRANDEZAS = {
     pressaoDrenoBarg: ['Pressão do dreno', 'barg', 'entrada']
 };
 
+const CHAVES_VAZAO = new Set(['vazaoLps', 'vazaoSaidaLps', 'vazaoCorrente1Lps', 'vazaoCorrente2Lps']);
+
+// Vazão cujo valor no DWSIM coincide com o teto (vazão especificada) de alguma fonte da ilha é imposta
+// pelo contorno, e não resultado do cálculo.
+function classificarDado(chave, dadoPadrao, referencia, tetosDaIlha) {
+    if (dadoPadrao !== 'resultado' || !CHAVES_VAZAO.has(chave) || !Number.isFinite(referencia)) return dadoPadrao;
+    const imposta = tetosDaIlha.some((teto) => Math.abs(referencia - teto) <= Math.max(VAZAO_NULA_LPS, 0.01 * teto));
+    return imposta ? 'imposta' : dadoPadrao;
+}
+
 // ------------------------------------------------------------------
 // Execução
 // ------------------------------------------------------------------
@@ -329,15 +404,24 @@ async function lerTemplate(arquivo) {
     return parseDwsimXml(xml);
 }
 
-function simularAteRegime(engine) {
+function simularAteRegime(engine, dtS) {
     engine.isRunning = true;
-    let tempoS = 0;
-    while (tempoS < TEMPO_MAXIMO_S) {
-        engine.tickPipeline.advance(DT_S);
-        tempoS += DT_S;
-        if (engine.getSteadyStateStatus()?.steady) return { tempoS, regime: true };
+    let passos = 0;
+    // O tempo vem do número de passos (e não de uma soma acumulada) para não derivar com dt = 1/60.
+    while (passos * dtS < TEMPO_MAXIMO_S) {
+        engine.tickPipeline.advance(dtS);
+        passos += 1;
+        if (engine.getSteadyStateStatus()?.steady) return { tempoS: passos * dtS, regime: true };
     }
-    return { tempoS, regime: false };
+    return { tempoS: passos * dtS, regime: false };
+}
+
+// Traduz o template (de novo a cada execução, para não compartilhar objetos entre os motores) e simula.
+function executar(parsed, dtS) {
+    const { workspace, stats } = translateDwsimToWorkspace(parsed);
+    const engine = new SistemaSimulacao();
+    restoreFlowchartDocument(engine, workspace);
+    return { engine, stats, dtS, ...simularAteRegime(engine, dtS) };
 }
 
 // Emojis de status ocupam 2 colunas no terminal; o resto do placar é texto de largura 1.
@@ -421,54 +505,119 @@ function imprimirConfiguracao(engine) {
     });
 }
 
+function formatarDt(dtS) {
+    return dtS >= 0.05 ? `${dtS} s` : '1/60 s';
+}
+
+// Avisos do importador (propriedades que não vieram do DWSIM ou que o GAAP não reproduz fielmente).
+function imprimirRelatorioImportacao(stats) {
+    const tipos = [...(stats.skippedTypes || [])];
+    if (tipos.length > 0) console.log(`⚠ Tipos DWSIM sem equivalente (ignorados): ${tipos.join(', ')}`);
+    (stats.warnings || []).forEach((aviso) => console.log(`⚠ importador: ${aviso}`));
+    (stats.defaults || []).forEach((item) => console.log(`ℹ importador: ${item.componente}: ${item.propriedade} ausente no arquivo, padrão ${item.valor}`));
+}
+
 async function validarTemplate(arquivo) {
     const parsed = await lerTemplate(arquivo);
-    const { workspace } = translateDwsimToWorkspace(parsed);
-    const engine = new SistemaSimulacao();
-    restoreFlowchartDocument(engine, workspace);
-    const { tempoS, regime } = simularAteRegime(engine);
+    const principal = executar(parsed, DT_S);
+    const alternativa = executar(parsed, DT_ALTERNATIVO_S);
+    const { engine } = principal;
 
     console.log(`\n=== ${path.basename(arquivo)} ===`);
-    console.log(regime
-        ? `Regime permanente em t = ${tempoS.toFixed(1)} s`
-        : `⚠ Sem regime permanente até t = ${TEMPO_MAXIMO_S} s; valores do último passo`);
+    [principal, alternativa].forEach((execucao) => {
+        console.log(execucao.regime
+            ? `Regime permanente em t = ${execucao.tempoS.toFixed(1)} s (dt = ${formatarDt(execucao.dtS)})`
+            : `⚠ Sem regime permanente até t = ${TEMPO_MAXIMO_S} s (dt = ${formatarDt(execucao.dtS)}); valores do último passo`);
+    });
     imprimirConfiguracao(engine);
+    imprimirRelatorioImportacao(principal.stats);
 
     const linhas = [];
     const comparados = new Set();
     const referencias = referenciasDwsim(parsed);
     const ilhaDe = ilhasDwsim(parsed.graphicObjects);
-    const curvaImprecisaPorIlha = new Map();
-    // Só a ilha cuja vazão diverge é marcada: se a vazão da bomba bate (fonte no teto, por exemplo),
-    // o erro da curva não explica as outras diferenças e elas continuam ❌.
-    referencias.forEach(({ nome, tag, tipo, valores, erroInterpolacao }) => {
+
+    // Vazões especificadas (tetos das fontes) de cada ilha: o que o DWSIM impõe, não calcula.
+    const tetosPorIlha = new Map();
+    referencias.forEach(({ nome, tipo, valores }) => {
+        if (tipo !== 'source' || !Number.isFinite(valores.vazaoMaximaFonteLps)) return;
+        const ilha = ilhaDe(nome);
+        tetosPorIlha.set(ilha, [...(tetosPorIlha.get(ilha) || []), valores.vazaoMaximaFonteLps]);
+    });
+
+    // A ondulação do interpolante do DWSIM só explica uma divergência se, refazendo o ponto de operação
+    // com a curva suave, a vazão do GAAP aparece (explicacaoCurvaBomba). Sem essa conta, continua ❌.
+    const explicacaoPorIlha = new Map();
+    referencias.forEach(({ nome, tag, tipo, valores, erroInterpolacao, sim }) => {
         // A forma negada também descarta null e NaN (curva com vazões repetidas).
         if (tipo !== 'pump' || !(Math.abs(erroInterpolacao) > LIMIAR_ERRO_INTERPOLACAO)) return;
         const bomba = engine.componentes.filter((comp) => comp.tag === tag);
         if (bomba.length !== 1 || avaliar(bomba[0].fluxoReal, valores.vazaoLps, 'L/s').ok) return;
         const sinal = erroInterpolacao > 0 ? '+' : '';
-        // Rótulo curto: a explicação completa vai no aviso abaixo, para não alargar a coluna Erro da tabela.
-        curvaImprecisaPorIlha.set(ilhaDe(nome), `curva de ${tag}, ver aviso`);
-        console.log(`⚠ ${tag}: o DWSIM avalia a carga ${sinal}${(erroInterpolacao * 100).toFixed(2)}% fora da curva suave e a vazão diverge; vazões, ΔP e NPSH divergentes dessa ilha ficam ❓.`);
+        const cabecalho = `⚠ ${tag}: o DWSIM avalia a carga ${sinal}${(erroInterpolacao * 100).toFixed(2)}% fora da curva suave e a vazão diverge`;
+        const explicacao = explicacaoCurvaBomba(sim, bomba[0].cargaGeradaBar, bomba[0].fluxoReal);
+        if (!explicacao) {
+            console.log(`${cabecalho}; não foi possível quantificar o efeito, então as divergências ficam ❌.`);
+            return;
+        }
+        const qGaapLps = bomba[0].fluxoReal;
+        const qEstrelaLps = explicacao.vazaoEstrelaM3s * 1000;
+        const qDwsimLps = valores.vazaoLps;
+        const explica = Math.abs(qEstrelaLps - qGaapLps) <= Math.max(TOLERANCIA_ABSOLUTA['L/s'], TOLERANCIA_RELATIVA * qDwsimLps);
+        console.log(`${cabecalho}: com a curva suave a vazão do ponto de operação seria ${qEstrelaLps.toFixed(3)} L/s (DWSIM ${qDwsimLps.toFixed(3)}, GAAP ${qGaapLps.toFixed(3)}); `
+            + (explica ? 'isso explica a diferença, então vazões e ΔP divergentes dessa ilha ficam ❓.' : 'isso NÃO explica a diferença, que continua ❌.'));
+        if (explica) {
+            explicacaoPorIlha.set(ilhaDe(nome), {
+                tag,
+                deslocamentoLps: qEstrelaLps - qDwsimLps,
+                deltaPEstrelaBar: explicacao.deltaPEstrelaPa * PA_TO_BAR
+            });
+        }
     });
+
+    let divergenciasDt = 0;
+    let totalDt = 0;
     referencias.forEach(({ nome: nomeObjeto, tag, tipo, valores, faseVapor }) => {
         const candidatos = engine.componentes.filter((comp) => comp.tag === tag);
         if (candidatos.length !== 1) {
-            linhas.push({ Equipamento: `${tag} (${tipo})`, Dado: '—', Grandeza: `(${candidatos.length} componentes com esta tag no GAAP)`, GAAP: '—', DWSIM: '—', Erro: '—', OK: '❓' });
+            linhas.push({ Equipamento: `${tag} (${tipo})`, Dado: '—', Grandeza: `(${candidatos.length} componentes com esta tag no GAAP)`, GAAP: '—', DWSIM: '—', Erro: '—', dt: '—', OK: '❓' });
             return;
         }
         comparados.add(candidatos[0]);
         const gaap = valoresGaap(tipo, candidatos[0]);
+        const candidatosAlt = alternativa.engine.componentes.filter((comp) => comp.tag === tag);
+        const gaapAlt = candidatosAlt.length === 1 ? valoresGaap(tipo, candidatosAlt[0]) : null;
+        const ilha = ilhaDe(nomeObjeto);
         Object.entries(valores).forEach(([chave, referencia]) => {
-            const [nome, unidade, dado] = GRANDEZAS[chave];
+            const [nome, unidade, dadoPadrao] = GRANDEZAS[chave];
+            const dado = classificarDado(chave, dadoPadrao, referencia, tetosPorIlha.get(ilha) || []);
             let motivo = motivoIncomparavel(chave, gaap, valores, faseVapor);
             let { erro, ok } = motivo ? { erro: motivo, ok: false } : avaliar(gaap[chave], referencia, unidade);
-            const motivoCurva = curvaImprecisaPorIlha.get(ilhaDe(nomeObjeto));
-            const afetadaPelaCurva = GRANDEZAS_AFETADAS_PELA_CURVA.has(chave) && (chave !== 'deltaPBar' || tipo === 'pump');
-            if (!motivo && !ok && motivoCurva && afetadaPelaCurva) {
-                motivo = motivoCurva;
-                erro = `${erro} (${motivoCurva})`;
+            const explicacao = explicacaoPorIlha.get(ilha);
+            const ehVazao = CHAVES_VAZAO.has(chave);
+            const ehDeltaPBomba = chave === 'deltaPBar' && tipo === 'pump';
+            if (!motivo && !ok && explicacao && (ehVazao || ehDeltaPBomba)) {
+                const referenciaSuave = ehVazao ? referencia + explicacao.deslocamentoLps : explicacao.deltaPEstrelaBar;
+                if (avaliar(gaap[chave], referenciaSuave, unidade).ok) {
+                    // Rótulo curto: a explicação completa vai no aviso acima, para não alargar a coluna Erro da tabela.
+                    motivo = `curva de ${explicacao.tag}, ver aviso`;
+                    erro = `${erro} (${motivo})`;
+                }
             }
+
+            // Consistência entre passos de tempo: só as grandezas calculadas (as entradas são cópias).
+            let dtCelula = '—';
+            if (dado !== 'entrada' && gaapAlt && Number.isFinite(gaap[chave])) {
+                const diferenca = avaliar(gaapAlt[chave], gaap[chave], unidade);
+                totalDt += 1;
+                if (diferenca.ok) {
+                    dtCelula = '✅';
+                } else {
+                    divergenciasDt += 1;
+                    dtCelula = `❌ ${formatar(gaapAlt[chave])}`;
+                }
+            }
+
             linhas.push({
                 Equipamento: `${tag} (${tipo})`,
                 Dado: dado,
@@ -476,6 +625,7 @@ async function validarTemplate(arquivo) {
                 GAAP: formatar(gaap[chave]),
                 DWSIM: formatar(referencia),
                 Erro: erro,
+                dt: dtCelula,
                 OK: motivo ? '❓' : (ok ? '✅' : '❌')
             });
         });
@@ -486,17 +636,26 @@ async function validarTemplate(arquivo) {
     if (naoComparados.length > 0) {
         console.log(`⚠ Componentes do GAAP fora do placar: ${naoComparados.map((comp) => comp.tag).join(', ')}`);
     }
-    const resultados = linhas.filter((linha) => linha.Dado === 'resultado');
-    const entradas = linhas.filter((linha) => linha.Dado === 'entrada');
+    const grupo = (dado) => linhas.filter((linha) => linha.Dado === dado);
     const contar = (lista) => lista.filter((linha) => linha.OK === '✅').length;
-    const indefinidos = resultados.filter((linha) => linha.OK === '❓').length;
-    console.log(`Resultados dentro da tolerância: ${contar(resultados)}/${resultados.length}${indefinidos ? ` (${indefinidos} ❓ não comparáveis)` : ''}`);
-    console.log(`Dados de entrada traduzidos corretamente: ${contar(entradas)}/${entradas.length}`);
+    const indefinidos = (lista) => lista.filter((linha) => linha.OK === '❓').length;
+    const sufixo = (lista) => (indefinidos(lista) ? ` (${indefinidos(lista)} ❓ não comparáveis)` : '');
+    const resultados = grupo('resultado');
+    const impostas = grupo('imposta');
+    const entradas = grupo('entrada');
+    console.log(`Resultados independentes dentro da tolerância: ${contar(resultados)}/${resultados.length}${sufixo(resultados)}`);
+    console.log(`Vazões impostas pela fonte (viabilidade, fora do placar de resultados): ${contar(impostas)}/${impostas.length}${sufixo(impostas)}`);
+    console.log(`Dados de entrada copiados pelo importador: ${contar(entradas)}/${entradas.length}`);
+    console.log(`Consistência entre dt = ${formatarDt(DT_S)} e dt = ${formatarDt(DT_ALTERNATIVO_S)}: ${totalDt - divergenciasDt}/${totalDt}${divergenciasDt ? ` (${divergenciasDt} ❌ divergem)` : ''}`);
     return {
         resultados: contar(resultados),
         totalResultados: resultados.length,
+        impostas: contar(impostas),
+        totalImpostas: impostas.length,
         entradas: contar(entradas),
-        totalEntradas: entradas.length
+        totalEntradas: entradas.length,
+        dtOk: totalDt - divergenciasDt,
+        totalDt
     };
 }
 
@@ -508,11 +667,14 @@ const arquivos = argumentos.length > 0
         .map((nome) => path.join(PLANTAS_DIR, nome));
 
 console.log(`Tolerância: ${TOLERANCIA_RELATIVA * 100}% (pisos absolutos: ${JSON.stringify(TOLERANCIA_ABSOLUTA)})`);
-const placar = { resultados: 0, totalResultados: 0, entradas: 0, totalEntradas: 0 };
+const placar = { resultados: 0, totalResultados: 0, impostas: 0, totalImpostas: 0, entradas: 0, totalEntradas: 0, dtOk: 0, totalDt: 0 };
 for (const arquivo of arquivos) {
     const resultado = await validarTemplate(arquivo);
     Object.keys(placar).forEach((chave) => {
         placar[chave] += resultado[chave];
     });
 }
-console.log(`\nPlacar geral: resultados ${placar.resultados}/${placar.totalResultados}, entradas ${placar.entradas}/${placar.totalEntradas}`);
+console.log(`\nPlacar geral: resultados independentes ${placar.resultados}/${placar.totalResultados}, `
+    + `vazões impostas pela fonte ${placar.impostas}/${placar.totalImpostas} (fora do placar), `
+    + `entradas copiadas ${placar.entradas}/${placar.totalEntradas}, `
+    + `consistência de dt ${placar.dtOk}/${placar.totalDt}`);

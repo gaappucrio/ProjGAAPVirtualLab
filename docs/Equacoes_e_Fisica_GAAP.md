@@ -25,26 +25,31 @@ Onde:
 - $\nu$: Viscosidade cinemática do fluido (m²/s)
 - $\mu$: Viscosidade dinâmica absoluta (Pa·s)
 
-O simulador avalia o regime em três faixas (`PipeHydraulics.js`):
+O simulador usa as mesmas três fórmulas do DWSIM (`FlowPackageBaseClass.FrictionFactor`, em `PipeHydraulics.js`):
 
 1. **Regime Laminar ($Re < 2100$):**
    Aplica-se a solução exata da equação de Hagen-Poiseuille:
 
    $$f = \frac{64}{Re}$$
 
-2. **Regime de Transição ($2100 \le Re < 4000$):**
-   Usa-se a **correlação de Churchill (1977)**, a mesma que o DWSIM aplica nessa faixa (`FlowPackageBaseClass.FrictionFactor`):
+2. **Regime de Transição ($2100 \le Re \le 4000$):**
+   Usa-se a **correlação de Churchill (1977)**, a mesma que o DWSIM aplica nessa faixa:
 
    $$f = 8\left[\left(\frac{8}{Re}\right)^{12} + \frac{1}{(A+B)^{1.5}}\right]^{1/12},\quad A = \left[2.457\,\ln\frac{1}{(7/Re)^{0.9} + 0.27\,\varepsilon/D}\right]^{16},\quad B = \left(\frac{37530}{Re}\right)^{16}$$
 
-   Em $Re = 4000$, Churchill e Swamee-Jain diferem menos de 0,1%; em $Re = 2100$, o salto em relação a $64/Re$ é de cerca de 0,8% (o mesmo do DWSIM).
+3. **Regime Turbulento ($Re > 4000$):**
+    Para regimes turbulentos, a rugosidade relativa da parede do tubo ($\varepsilon / D$) torna-se relevante. Para evitar a formulação iterativa de Colebrook-White em tempo real, o simulador aplica a **aproximação explícita de Chen (1979)**, a mesma do DWSIM:
 
-3. **Regime Turbulento ($Re \ge 4000$):**
-    Para regimes turbulentos, a rugosidade relativa da parede do tubo ($\varepsilon / D$) torna-se relevante. Para mitigar o custo computacional de iterações em malhas em tempo real, o simulador dispensa a formulação iterativa de Colebrook-White e aplica diretamente a **Correlação de Swamee-Jain**, uma aproximação explícita de alta precisão:
+    $$a_1 = \log_{10}\left[\frac{(\varepsilon/D)^{1{,}1096}}{2{,}8257} + \left(\frac{5{,}8506}{Re}\right)^{0{,}8961}\right],\quad b_1 = -2\log_{10}\left[\frac{\varepsilon/D}{3{,}7065} - \frac{5{,}0452\,a_1}{Re}\right],\quad f = \frac{1}{b_1^{2}}$$
 
-    $$f = \frac{0.25}{\left[ \log_{10} \left( \frac{\varepsilon}{3.7 D} + \frac{5.74}{Re^{0.9}} \right) \right]^2}$$
+    O Swamee-Jain, usado antes nesta faixa, diferia do Chen em 0,14% nas condições dos templates de validação ($Re \approx 1{,}4\cdot10^5$, $\varepsilon/D \approx 5{,}7\cdot10^{-4}$); o Chen é o que reproduz o DWSIM.
 
-    O DWSIM usa a aproximação de Chen nessa faixa; nas condições dos templates de validação ($Re \approx 1{,}4\cdot10^5$, $\varepsilon/D \approx 5{,}7\cdot10^{-4}$), os dois diferem 0,14%. Não há piso para $f$; o teto de segurança é $f \le 0{,}15$ (transição e turbulento).
+**Suavização das fronteiras (decisão de projeto, desvio do DWSIM).** O DWSIM troca de fórmula em degrau em $Re = 2100$ e $Re = 4000$. Esses degraus faziam o Newton do solver oscilar quando o Reynolds de um trecho cruzava a fronteira, então o GAAP os suaviza com *smoothstep* ($w = 3t^2 - 2t^3$, contínuo com derivada contínua, $C^1$) em duas faixas:
+
+- $2000 \le Re \le 2300$: $f = (1-w)\,\dfrac{64}{Re} + w\,f_{\text{Churchill}}$, com $t = (Re - 2000)/300$;
+- $3500 \le Re \le 4500$: $f = (1-w)\,f_{\text{Churchill}} + w\,f_{\text{Chen}}$, com $t = (Re - 3500)/1000$.
+
+Fora dessas faixas o valor é idêntico ao do DWSIM (testado a $10^{-9}$ relativo); dentro delas o desvio é pequeno (Churchill e $64/Re$ diferem cerca de 0,6% em $Re = 2100$; Churchill e Chen, de 0,5% a 2,6% em $Re = 4000$, conforme $arepsilon/D$). A continuidade ($|f(Re+\delta) - f(Re-\delta)|/f < 10^{-3}$ em $Re \in [10^3, 10^6]$) é verificada para $\varepsilon/D$ = 0, $10^{-4}$, $10^{-2}$ e 0,05. Não há piso para $f$; o teto de segurança é $f \le 0{,}15$ (acima do laminar). A classificação de regime exibida ao usuário segue os limites 2100 e 4000.
 
 ### Perdas de Carga Localizadas
 Válvulas, curvas e trocadores de calor adicionam perdas singulares, modeladas pelo coeficiente constante de perda de carga ($K$):
@@ -104,11 +109,11 @@ com $f_{BEP}$ = `fracaoMelhorEficiencia` (padrão 0,72) e $\eta$ limitada a $[\m
 ### Avaliação de Cavitação (NPSH)
 A cavitação é modelada dinamicamente através do balanço de energia na linha de sucção.
 
-**NPSH Disponível ($NPSH_a$):** Energia da instalação. O GAAP segue a definição do Hydraulic Institute: carga total absoluta no bocal de sucção (estática + cinética) menos a carga da pressão de vapor:
+**NPSH Disponível ($NPSH_a$):** Energia da instalação. O **padrão é o do DWSIM** (`Pump.vb`), só a parcela estática:
 
-$$NPSH_a = \frac{P_{atm} + P_{hid} - \Delta P_{suc} - P_{vap}}{\rho \cdot g} + \frac{v^2}{2g}$$
+$$NPSH_a = \frac{P_{atm} + P_{hid} - \Delta P_{suc} - P_{vap}}{\rho \cdot g} = \frac{P_{suc\_abs} - P_{vap}}{\rho \cdot g}$$
 
-Na prática algébrica do motor (`GlobalHydraulicSolver.js`), ele recupera a pressão resultante do nó e simplifica para:
+Na prática algébrica do motor (`GlobalHydraulicSolver.evaluatePumpSuction`), ele recupera a pressão resultante do nó de sucção. Com a opção **"NPSHa realista"** ligada (`usarNpshaRealista`, padrão desligado), o GAAP passa à definição do Hydraulic Institute: carga total absoluta no bocal de sucção (estática + cinética) menos a carga da pressão de vapor:
 
 $$NPSH_a = \frac{P_{suc\_abs} - P_{vap}}{\rho \cdot g} + \frac{v^2}{2g}$$
 
@@ -121,9 +126,9 @@ Onde:
 - $v$: Velocidade no **cano de sucção** que chega ao flange (com mais de um cano, o de maior área; sem cano, o bocal da bomba)
 - $g$: Aceleração da gravidade (9.81 m/s²)
 
-Se a pressão estática absoluta cai abaixo de $P_{vap}$, a coluna se separa na sucção e $NPSH_a = 0$ (a carga cinética não é somada).
+Se a pressão estática absoluta cai abaixo de $P_{vap}$, a coluna se separa na sucção e $NPSH_a = 0$ (a carga cinética não é somada). No modo realista a carga cinética entra em rampa nos primeiros 0,004 bar de folga estática (um degrau fazia o aviso da bomba alternar a cada passo quando a sucção fica no piso da pressão de vapor).
 
-**Diferença em relação ao DWSIM:** o DWSIM calcula só a parcela estática, $NPSH = (P_i - P_{bolha}) / (\rho \cdot 9{,}81)$ (`Pump.vb`). No placar `npm run validar:dwsim`, compara-se $NPSH_a - v^2/2g$. A $1{,}64$ m/s, por exemplo, essa diferença é de 0,14 m.
+**Diferença em relação ao DWSIM:** no padrão não há diferença: $NPSH = (P_i - P_{bolha}) / (\rho \cdot 9{,}81)$ (`Pump.vb`) e `npshCargaVelocidadeM` vale 0. No modo realista a diferença é o termo $v^2/2g$ (a $1{,}64$ m/s, por exemplo, 0,14 m); no placar `npm run validar:dwsim` compara-se $NPSH_a - v^2/2g$, que coincide com o padrão.
 
 **NPSH Requerido ($NPSH_r$):** Mínimo exigido pela geometria interna da bomba. Varia com a vazão e com o acionamento ($\omega = N / N_{max} \in [0, 1]$) e é modelado em `BombaLogica.getCurvaNpshRequeridoM`:
 
@@ -157,6 +162,8 @@ Onde:
 - $P_{\text{eixo}}$: Potência mecânica consumida no eixo acionador (BHP - *Brake Horsepower*, em $kW$)
 
 É a mesma conta do DWSIM sem curva de potência: $P = \dot m \cdot 9{,}81 \cdot H / \eta$ (`Pump.vb`), que é igual a $Q \cdot \Delta P / \eta$.
+
+**Aquecimento do fluido.** Como o DWSIM no modo curvas (`Pump.vb`: $H_2 = H_i + P\,\eta/\dot m$, só a parte hidráulica da potência), a corrente que sai da bomba ganha entalpia $\Delta h = \Delta P/\rho$ (a parcela $P_{\text{eixo}}(1-\eta)$ não aquece o fluido). A temperatura de saída $T_2$ resolve, por Newton com $dh/dT = c_p(T)$, $h(T_2) = h(T_1) + \Delta P/\rho$ com a entalpia sensível do fluido (`calculateSensibleEnthalpyJkg`), só com vazão positiva e $\Delta P > 0$ (`GlobalHydraulicSolver.pumpOutletFluid`). Para a água, $\Delta T \approx 0{,}024$ K/bar. Em malha fechada sem troca de calor o fluido aquece indefinidamente (não há rejeição de calor modelada).
 
 ## 3. Dinâmica das Válvulas de Controle
 
@@ -315,9 +322,11 @@ Para evitar a singularidade numérica do denominador em $T = -68.12^\circ\text{C
 
 **Valor informado pelo usuário:** um $\rho$, $\mu$ ou $P_{vap}$ digitado vale na temperatura em que foi informado (a do próprio pedido ou, sem ela, a temperatura atual do fluido) e passa a ser a referência da correlação; as propriedades não informadas são reancoradas nessa mesma temperatura (`updateFluidoProperties`, `Fluido.js`). O painel da fonte só envia ao domínio os campos editados, e o preset aplica os valores exatos de `FLUID_PRESETS`, sem passar pelo texto arredondado dos campos.
 
-A viscosidade dinâmica da água usa a correlação de Vogel (forma $\mu = A \cdot 10^{247{,}8/(T_K - 140)}$, ancorada em $\mu_{\text{ref}}$ a 25 °C), com salvaguarda contra temperaturas absolutas inválidas ($T_K \ge 1\text{ K}$):
+A viscosidade dinâmica da água usa um polinômio de grau 5 em $x = 1000/T_K - 1000/298{,}15$ para $\ln(\mu/\mu_{25})$, ajustado por mínimos quadrados a valores IAPWS de 0 a 250 °C e ancorado em $\mu_{\text{ref}}$ no estado de referência (25 °C, 0,89 mPa·s):
 
-$$\mu(T) = \mu_{\text{ref}} \cdot 10^{\,247{,}8/(T_K - 140) \; - \; 247{,}8/(T_{K,\text{ref}} - 140)}$$
+$$\mu(T) = \mu_{\text{ref}} \cdot \exp\left[S(x) - S(x_{\text{ref}})\right], \quad S(x) = \sum_{k=1}^{5} c_k\,x^k$$
+
+com $c = (2{,}02463;\ 0{,}66328;\ 0{,}44104;\ 0{,}28924;\ 0{,}08217)$, $T$ limitado a $[-20, 350]$ °C. O erro contra a IAPWS é de até 0,1% em 0, 20, 40, 60, 80, 100, 150, 200 e 250 °C. A forma de Vogel usada antes ($\mu \propto 10^{247{,}8/(T_K - 140)}$ ancorada em 25 °C) errava −2,2% a 0 °C e −1,2% a 80–100 °C.
 
 Óleo, glicol e fluidos personalizados usam Arrhenius, $\mu = \mu_{\text{ref}}\, e^{E(1/T_K - 1/T_{K,\text{ref}})}$, com $E$ = 3645,4 K, 2190 K e 2500 K, respectivamente.
 
@@ -494,11 +503,19 @@ $$P_a - P_b = \Phi_j(Q_j) = \underbrace{\operatorname{sgn}(Q_j)\,K_j \frac{\rho 
 
 e em cada nó livre $\sum Q_{\text{entra}} - \sum Q_{\text{sai}} = 0$. O termo de inércia é Euler implícito da equação de quantidade de movimento do tubo, $\frac{\rho L}{A}\frac{dQ}{dt} = \Delta P - \Delta P_{\text{perdas}}$: a vazão acelera fisicamente e o regime é idêntico ao estacionário. Antes de avaliar a inércia no passo, `reconcilePreviousFlows` torna as vazões históricas ($Q_j^{\text{ant}}$) conservativas nos equipamentos passantes de volume zero (bombas, válvulas e correntes de trocador). Com o equipamento aberto, o lado (entrada ou saída) cuja soma passa de $\min(\sum Q_{\text{in}}^{\text{ant}}, \sum Q_{\text{out}}^{\text{ant}})$ é reescalado proporcionalmente até esse valor; com ele fechado, as vazões dos dois lados vão a zero. Isso se repete até estabilizar e evita picos espúrios de pressão em nós internos quando a simulação parte de snapshots não conservativos. Newton com $p_j = 1/\Phi_j'$ gera o sistema nodal simétrico definido positivo $\mathbf{A}\,\mathbf{P} = \mathbf{b}$, resolvido por Cholesky, com eliminação de Gauss como reserva. As derivadas são por diferença finita centrada, com piso de $10^{-6}$ bar por L/s.
 
-**Todos os ramos são unidirecionais** (no sentido em que foram desenhados), canos inclusive; a exceção são os ramos internos do vaso fechado (gás ↔ bocais). Um ramo cuja força motriz se inverte fecha, como uma válvula de retenção, e reabre quando ela volta a ser positiva. O DWSIM dinâmico faz o mesmo na válvula (`Valve.vb`: com $P_2 > P_1$, `Wi` dá NaN e vira 0). Conjuntos ativos tratam essa retenção, os tetos de vazão das fontes e o inventário dos tanques (até 12 passes; se não estabilizar, há um passe final e o aviso `global_status_not_settled`). O fator de cavitação é a raiz de $g(c) = f_{\text{cav}}(c) - c$ (regula falsi Illinois).
+**Todos os ramos são unidirecionais** (no sentido em que foram desenhados), canos inclusive; a exceção são os ramos internos do vaso fechado (gás ↔ bocais). Um ramo cuja força motriz se inverte fecha, como uma válvula de retenção, e reabre quando ela volta a ser positiva. O DWSIM dinâmico faz o mesmo na válvula (`Valve.vb`: com $P_2 > P_1$, `Wi` dá NaN e vira 0). Conjuntos ativos tratam essa retenção, os tetos de vazão das fontes e o inventário dos tanques (até 12 passes). Cada passe é resolvido com o conjunto ativo (nós fixos, no teto, monitor, alívio; ramos abertos ou travados) e o `updateStatuses` o atualiza; um ramo recém-reaberto só leva um chute de vazão, então o teto da fonte não é avaliado com ele no mesmo passe (avaliá-lo travava a fonte por um chute alto e o conjunto ciclava, p. ex. duas fontes com teto na sucção da mesma bomba). Como rede de segurança, o solver guarda a assinatura de cada conjunto ativo resolvido: se uma assinatura se repete (ciclo) ou os passes estouram, ele escolhe, entre os estados já visitados, o de menor violação (resíduo de massa, que inclui a vazão de saída de cada fonte acima do seu teto, com desempate por consistência de pressões e retenções) e o resolve como final, emitindo `global_status_not_settled`. Esse caso conta em `maxIterationsHit`, o contador que o verificador de invariantes lê. O fator de cavitação é a raiz de $g(c) = f_{\text{cav}}(c) - c$ (regula falsi Illinois).
 
 O termo da bomba $H_{\text{bomba}}\,c_{\text{cav}}$ vale só na parte positiva da curva; além do fim da curva, a carga negativa (dissipação) não é multiplicada por $c_{\text{cav}}$.
 
 **Dreno monitor.** Quando o teto de vazão de uma fonte está ativo, soltar a pressão da fonte faria o dreno (fixo) mandar em todos os pontos: com o dreno em 0 a rede inteira ficaria perto de 0. Num grupo com uma fonte, um único destino (dreno ou entrada de tanque aberto, onde o jato cai no tanque) e nenhuma outra fronteira de pressão, o solver faz o contrário, como o DWSIM com vazão especificada: a fonte mantém $P_{\text{fonte}}$, o dreno vira um nó livre com retirada $-Q_{\max}$ e sua pressão é resultado, $P_{\text{dreno}} = P_{\text{fonte}} - \sum \Delta P(Q_{\max}) + \text{carga das bombas}$. O modo liga quando $Q_{\text{saída}} > Q_{\max}$ com o dreno fixo e desliga quando a pressão calculada cai abaixo da fixa ($Q_{\text{natural}} < Q_{\max}$) ou quando não há caminho aberto da fonte ao dreno. A inércia dos canos ($\frac{\rho L}{A}\frac{dQ}{dt}$) vale nos dois modos, para que ligar e desligar vejam a mesma física (sem ela a decisão oscila numa desaceleração); ao ligar, a pressão calculada do dreno inclui o transiente inercial. Na entrada do tanque aberto, a pressão do bocal continua sendo a coluna de líquido; a pressão que chega é resultado e o excesso se dissipa no jato. Com vaso fechado, saída de tanque no grupo, vários destinos ou várias fontes, o destino segue com a pressão fixa e o teto solta a pressão da fonte.
+
+**Separação de coluna (DVCM).** Um nó interno (nem fronteira de pressão, nem tanque) com canos de inércia ligados não pode ficar abaixo da pressão de vapor: quando a solução monofásica o levaria a $P < P_{	ext{vap}}$ (manométrica, $P_{	ext{vap}} - P_{	ext{atm}}$), ele vira uma cavidade de vapor, um estado ativo do conjunto ativo com a pressão fixa em $P_{	ext{vap}}$. O volume de vapor é rastreado entre passos (`cavityVolumesL`) e cresce pela continuidade, Euler implícito:
+
+$$V^{n+1} = V^n + \Delta t\left(\sum Q_{	ext{sai}} - \sum Q_{	ext{entra}}ight)$$
+
+As vazões do passo já são as da solução com o nó pinado em $P_{	ext{vap}}$, então a massa fecha exatamente (a válvula ou a bomba vizinha passa a ter uma vazão interna diferente da que sai pela porta: `estadoHidraulico.vazaoInternaLps`). Se $V^{n+1} < 0$, a cavidade colapsa dentro do próprio passo: o nó volta a ser livre com injeção $-V^n/\Delta t$ (o líquido ocupa o volume que sobrava). Se $V^{n+1}$ passa do teto, 100% do volume dos canos adjacentes, ela satura: nó livre com injeção $(V_{\max} - V^n)/\Delta t$. Não há fluxo reverso (os ramos continuam unidirecionais), então o colapso não gera o pico de sobrepressão de uma onda elástica de retorno. Uma cavidade atrás de uma válvula totalmente fechada é mantida até a válvula reabrir.
+
+Só abre cavidade por inércia (gate inercial): ela abre apenas se $P + \sum 	ext{puxões inerciais} \ge P_{	ext{vap}}$, onde o puxão de um ramo que sai do nó é $\max(0, -c\,\Delta Q)$ e o de um ramo que chega é $\max(0, c\,\Delta Q)$, com $c = I_j/\Delta t$ o coeficiente de inércia e $\Delta Q = Q_j - Q_j^{	ext{ant}}$. Pressão sub-vapor estática ou térmica (sifão, fluido quente, vácuo na fonte) continua monofásica, com o aviso `global_below_vapor_pressure`. Com comprimento de cano zero não há inércia, logo nunca há cavidade: a paridade com o DWSIM dinâmico, que não modela a separação, fica intacta.
 
 Regularizações numéricas, pequenas demais para aparecer nos resultados:
 - vaso fechado, ramos bocal ↔ gás: $10^{-6}$ bar por L/s (o tanque aberto é nó de pressão fixa, sem ramos internos); o ramo de Boyle tem inclinação mínima de $10^{-3}$ bar/L;
@@ -507,7 +524,9 @@ Regularizações numéricas, pequenas demais para aparecer nos resultados:
 
 Também há os avisos `global_status_not_settled`, `global_singular_matrix`, `global_not_converged` e `global_floating_reference`.
 
-Avisos emitidos pelo solver: `pump_beyond_curve` (vazão além do fim da curva), `global_below_vapor_pressure` (P absoluta abaixo da $P_{\text{vap}}$) e `floating_closed_loop_blocked`.
+Avisos emitidos pelo solver: `pump_beyond_curve` (vazão além do fim da curva), `global_below_vapor_pressure` (P absoluta abaixo da $P_{\text{vap}}$, além da tolerância de pressão do solver), `floating_closed_loop_blocked` e `global_column_separation` (severidade `info`: há cavidade de vapor, com as tags e o volume total; não vai para o banner). Os avisos `global_not_converged`, `global_status_not_settled`, `pump_beyond_curve` e `global_below_vapor_pressure` aparecem também no banner de diagnóstico da rede (com o componente envolvido quando há), não só no console de debug.
+
+**Memória de inércia.** A vazão resolvida de cada conexão é gravada sem truncamento em `transientFlowLps` (o $Q_j^{\text{ant}}$ do próximo passe). Truncá-la pelo limiar de exibição (`EPSILON_FLOW`) zerava a memória quando o incremento por passo ($\Delta Q \approx \Delta P\,\Delta t/I_j$) ficava abaixo dele, com $\Delta t = 1/60$ s, e a vazão nunca partia de zero.
 
 **Validação contra o DWSIM dinâmico** (`Testes/fisica-e-dwsim.test.mjs`): alimentação 1 bar → válvula $K_v$ ($C_v$ 40) → tanque atmosférico 2 m³ → válvula $K_v$ ($C_v$ 100) → produto. Nível e vazão coincidem com o modelo de referência do DWSIM ($Q = K_v\sqrt{1000\,\Delta P/\rho}/3{,}6$ L/s, Euler explícito) dentro de 1% de 60 s a 600 s, e o nível de regime coincide com o analítico $h = (K_{v1}/K_{v2})^2 \Delta P/(\rho g)$.
 

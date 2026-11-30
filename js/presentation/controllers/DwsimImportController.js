@@ -7,7 +7,44 @@
 // chama o importDwsimDocument e exibe feedback (alerta) ao usuário.
 
 import { importDwsimDocument } from '../import/DwsimImporter.js';
-import { subscribeLanguageChanges, t } from '../i18n/LanguageManager.js';
+import { getLanguage, subscribeLanguageChanges, t } from '../i18n/LanguageManager.js';
+
+// Máximo de linhas de cada lista (avisos, padrões) no alerta; a lista completa vai para o console.
+const MAX_ALERT_LINES = 8;
+
+// Textos de cabeçalho do relatório da importação (as mensagens dos avisos já vêm prontas do importador).
+const REPORT_LABELS = {
+    pt: {
+        skippedTypes: (types) => `Tipos DWSIM sem equivalente: ${types}.`,
+        warnings: 'Avisos da importação:',
+        defaults: 'Propriedades ausentes no arquivo (valor padrão usado):',
+        more: (count) => `… e mais ${count} (veja o console)`
+    },
+    en: {
+        skippedTypes: (types) => `DWSIM types without an equivalent: ${types}.`,
+        warnings: 'Import warnings:',
+        defaults: 'Properties missing in the file (default value used):',
+        more: (count) => `… and ${count} more (see the console)`
+    }
+};
+
+function formatList(header, lines, labels) {
+    if (!lines || lines.length === 0) return '';
+    const shown = lines.slice(0, MAX_ALERT_LINES).map((line) => `\n • ${line}`).join('');
+    const rest = lines.length > MAX_ALERT_LINES ? `\n ${labels.more(lines.length - MAX_ALERT_LINES)}` : '';
+    return `\n${header}${shown}${rest}`;
+}
+
+// Monta o trecho do alerta com tipos ignorados, avisos de fidelidade e padrões usados.
+export function formatImportReport(stats, language = getLanguage()) {
+    const labels = REPORT_LABELS[language === 'en' ? 'en' : 'pt'];
+    const skippedTypes = [...(stats.skippedTypes || [])];
+    const skippedMsg = skippedTypes.length > 0 ? '\n' + labels.skippedTypes(skippedTypes.join(', ')) : '';
+    const defaultLines = (stats.defaults || []).map((item) => `${item.componente}: ${item.propriedade} = ${item.valor}`);
+    return skippedMsg
+        + formatList(labels.warnings, stats.warnings, labels)
+        + formatList(labels.defaults, defaultLines, labels);
+}
 
 function alertUser(message) {
     if (typeof globalThis.alert === 'function') {
@@ -58,7 +95,11 @@ export function setupDwsimImportController({ engine, undoManager } = {}) {
                 headBar: Math.abs(item.elevationM) * 1000 * 9.80665 / 1e5
             })).join('');
             const elevationHint = elevationMsg ? '\n' + t('toolbar.importDwsimElevationHint') : '';
-            alertUser(successMsg + skippedMsg + elevationMsg + elevationHint);
+            const reportMsg = formatImportReport(stats);
+            if ((stats.warnings || []).length > 0 || (stats.defaults || []).length > 0) {
+                console.warn('[DwsimImportController] avisos:', stats.warnings, 'padrões:', stats.defaults);
+            }
+            alertUser(successMsg + skippedMsg + reportMsg + elevationMsg + elevationHint);
         } catch (error) {
             console.error('Falha ao importar DWSIM:', error);
             alertUser(`${t('toolbar.importDwsimError')}\n${error?.message || ''}`);

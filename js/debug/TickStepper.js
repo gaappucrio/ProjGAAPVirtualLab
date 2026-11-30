@@ -9,7 +9,6 @@ import { diffSnapshots, snapshotState } from './StateSnapshot.js';
 import { createTickProfiler } from './TickProfiler.js';
 
 const DEFAULT_DT_S = 1 / 60;
-const MAX_PIPELINE_DT_S = 0.1;
 
 export function createTickStepper({
     engine,
@@ -21,11 +20,11 @@ export function createTickStepper({
     const profiler = createTickProfiler({ engine, now });
 
     const runOneTick = (dt) => {
-        // calculateDeltaTime multiplica pela velocidade; compensa para o dt pedido.
-        const timestamp = engine.lastTime + (dt * 1000) / engine.velocidade;
+        // stepDt ignora o acumulador de passo fixo do pipeline: um tick de exatamente dt s simulados.
+        const timestamp = engine.lastTime + dt * 1000;
         engine.isRunning = true;
         try {
-            engine.tickPipeline.run(timestamp);
+            engine.tickPipeline.run(timestamp, { stepDt: dt });
         } finally {
             engine.isRunning = false;
         }
@@ -45,9 +44,6 @@ export function createTickStepper({
             const dt = Number.isFinite(numericDt) && numericDt > 0 ? numericDt : DEFAULT_DT_S;
             if (dt !== numericDt) {
                 logger.warn?.(`[GAAP debug] dt inválido (${requestedDt}); usando ${DEFAULT_DT_S.toFixed(4)} s.`);
-            }
-            if (dt > MAX_PIPELINE_DT_S) {
-                logger.warn?.(`[GAAP debug] dt=${dt}s é limitado a ${MAX_PIPELINE_DT_S}s pelo pipeline.`);
             }
 
             const before = snapshotState(engine);

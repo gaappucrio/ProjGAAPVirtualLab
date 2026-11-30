@@ -94,6 +94,18 @@ test('checagens: detecta desbalanço de massa em componente passante', () => {
     assert.match(violations[0].detalhe, /entra .* × sai .* L\/s/);
 });
 
+test('checagens: balanço passante desconta o crescimento da cavidade de vapor', () => {
+    const { engine, saida, valvula } = createValveLine();
+    createTickStepper({ engine, logger: silentLogger }).step(30);
+
+    engine.connectionStateStore.get(saida).flowLps += 2;
+    assert.deepEqual(rulesOf(checkInvariants(engine)), ['BALANCO_PASSANTE@valve-01']);
+
+    // A cavidade na porta de saída cresce 2 L/s: a válvula recebe 2 L/s a mais do que entrega a jusante.
+    valvula.estadoHidraulico.cavidadePorPorta = { out: { volumeL: 0.1, crescimentoLps: 2 } };
+    assert.deepEqual(checkInvariants(engine), []);
+});
+
 test('checagens: detecta tanque inconsistente com conexões e volume fora dos limites', () => {
     const engine = createEngine();
     const fonte = new FonteLogica('F-01', 'inlet-01', 0, 0);

@@ -22,7 +22,8 @@ import {
 } from '../PropertyPresenterShared.js';
 import { translateLiteral } from '../../i18n/LanguageManager.js';
 import { bindNozzleGeometryFields, renderNozzleGeometryFields } from './NozzleGeometryFields.js';
-import { formatResidenceTime } from '../PropertyValueFormatters.js';
+import { displayPercent, formatResidenceTime, parsePercentInput } from '../PropertyValueFormatters.js';
+import { VALIDATION_LIMITS } from '../../validation/ValidationLimits.js';
 import { calculateTankResidenceTimeS } from '../../../domain/services/ResidenceTime.js';
 import { PRESSAO_ALIVIO_PADRAO_BAR } from '../../../domain/components/TanqueLogico.js';
 
@@ -75,7 +76,7 @@ export const TANK_PROPERTIES_PRESENTER = {
         const basicContent = `
             <div class="prop-group">
                 ${makeUnitLabel('Capacidade total', 'volume', TOOLTIP.tankCapacity)}
-                <input type="number" id="input-cap" ${hintAttr(TOOLTIP.tankCapacity)} value="${displayEditableUnitValue('volume', comp.capacidadeMaxima, 3)}" step="${displayStep('volume', 10)}" min="${displayBound('volume', 100)}">
+                <input type="number" id="input-cap" ${hintAttr(TOOLTIP.tankCapacity)} value="${displayEditableUnitValue('volume', comp.capacidadeMaxima, 3)}" step="${displayStep('volume', 10)}" min="${displayBound('volume', VALIDATION_LIMITS.tankCapacityL.min)}" max="${displayBound('volume', VALIDATION_LIMITS.tankCapacityL.max)}">
             </div>
             <div class="prop-group">
                 ${makeUnitLabel('Volume atual', 'volume', TOOLTIP.tankVolume)}
@@ -83,7 +84,7 @@ export const TANK_PROPERTIES_PRESENTER = {
             </div>
             <div class="prop-group">
                 ${makeUnitLabel('Altura útil', 'length', TOOLTIP.tankHeight)}
-                <input type="number" id="input-altura-tanque" ${hintAttr(TOOLTIP.tankHeight)} value="${displayEditableUnitValue('length', comp.alturaUtilMetros, 3)}" step="${displayStep('length', 0.05)}" min="${displayBound('length', 0.5)}" max="${displayBound('length', 10)}">
+                <input type="number" id="input-altura-tanque" ${hintAttr(TOOLTIP.tankHeight)} value="${displayEditableUnitValue('length', comp.alturaUtilMetros, 3)}" step="${displayStep('length', 0.05)}" min="${displayBound('length', VALIDATION_LIMITS.tankHeightM.min)}" max="${displayBound('length', VALIDATION_LIMITS.tankHeightM.max)}">
             </div>
             <div class="prop-group">
                 ${makeUnitLabel('Pressão no fundo', 'pressure', TOOLTIP.tankBottomPressure)}
@@ -136,10 +137,10 @@ export const TANK_PROPERTIES_PRESENTER = {
                 <p id="tank-sp-status-text" ${hintAttr(TOOLTIP.tankSpActive)} style="margin:0 0 10px; font-size:11px; color:${corStatusControle};">${textoStatusControle}</p>
                 <label ${hintAttr(TOOLTIP.tankSetpoint)}>Ponto de ajuste
                     <span style="display:flex; align-items:center; gap:2px;">
-                        <input type="number" id="val-sp" class="val-display-input" ${hintAttr(TOOLTIP.tankSetpoint)} value="${comp.setpoint}" min="0" max="100">%
+                        <input type="number" id="val-sp" class="val-display-input" ${hintAttr(TOOLTIP.tankSetpoint)} value="${displayPercent(comp.setpoint)}" step="0.1" min="0" max="100">%
                     </span>
                 </label>
-                <input type="range" id="input-sp" min="0" max="100" value="${comp.setpoint}" style="accent-color:#e74c3c;" ${hintAttr(TOOLTIP.tankSetpoint)}>
+                <input type="range" id="input-sp" min="0" max="100" step="0.1" value="${displayPercent(comp.setpoint)}" style="accent-color:#e74c3c;" ${hintAttr(TOOLTIP.tankSetpoint)}>
             </div>
         `;
 
@@ -289,7 +290,7 @@ export const TANK_PROPERTIES_PRESENTER = {
         bind('input-cap', 'change', (event) => {
             validateInputWithFeedback(
                 event.target,
-                (value, name) => InputValidator.validateVolume(baseFromDisplay('volume', value), 10000, name),
+                (value, name) => InputValidator.validateVolume(baseFromDisplay('volume', value), VALIDATION_LIMITS.tankCapacityL.max, name, 'volume'),
                 'Capacidade máxima',
                 (validated) => {
                     comp.capacidadeMaxima = validated;
@@ -305,7 +306,7 @@ export const TANK_PROPERTIES_PRESENTER = {
         bind('input-volume-tanque', 'change', (event) => {
             validateInputWithFeedback(
                 event.target,
-                (value, name) => InputValidator.validateNumber(baseFromDisplay('volume', value), 0, comp.capacidadeMaxima, name),
+                (value, name) => InputValidator.validateNumber(baseFromDisplay('volume', value), 0, comp.capacidadeMaxima, name, 'volume'),
                 'Volume atual',
                 (validated) => {
                     comp.volumeAtual = Math.max(0, Math.min(comp.capacidadeMaxima, validated));
@@ -319,7 +320,7 @@ export const TANK_PROPERTIES_PRESENTER = {
         bind('input-altura-tanque', 'change', (event) => {
             validateInputWithFeedback(
                 event.target,
-                (value, name) => InputValidator.validateNumber(baseFromDisplay('length', value), 0.5, 10, name),
+                (value, name) => InputValidator.validateNumber(baseFromDisplay('length', value), VALIDATION_LIMITS.tankHeightM.min, VALIDATION_LIMITS.tankHeightM.max, name, 'length'),
                 'Altura útil',
                 (validated) => {
                     comp.alturaUtilMetros = validated;
@@ -340,7 +341,7 @@ export const TANK_PROPERTIES_PRESENTER = {
         bind('input-altura-entrada-tanque', 'change', (event) => {
             validateInputWithFeedback(
                 event.target,
-                (value, name) => InputValidator.validateNumber(baseFromDisplay('length', value), 0, comp.alturaUtilMetros, name),
+                (value, name) => InputValidator.validateNumber(baseFromDisplay('length', value), 0, comp.alturaUtilMetros, name, 'length'),
                 'Elevação do bocal de entrada',
                 (validated) => {
                     comp.alturaBocalEntradaM = Math.max(0, Math.min(comp.alturaUtilMetros, validated));
@@ -353,7 +354,7 @@ export const TANK_PROPERTIES_PRESENTER = {
         bind('input-altura-saída-tanque', 'change', (event) => {
             validateInputWithFeedback(
                 event.target,
-                (value, name) => InputValidator.validateNumber(baseFromDisplay('length', value), 0, comp.alturaUtilMetros, name),
+                (value, name) => InputValidator.validateNumber(baseFromDisplay('length', value), 0, comp.alturaUtilMetros, name, 'length'),
                 'Elevação do bocal de saída',
                 (validated) => {
                     comp.alturaBocalSaidaM = Math.max(0, Math.min(comp.alturaUtilMetros, validated));
@@ -381,7 +382,7 @@ export const TANK_PROPERTIES_PRESENTER = {
         bind('input-precarga-tanque', 'change', (event) => {
             validateInputWithFeedback(
                 event.target,
-                (value, name) => InputValidator.validateNumber(baseFromDisplay('pressure', value), 0, 20, name),
+                (value, name) => InputValidator.validateNumber(baseFromDisplay('pressure', value), 0, 20, name, 'pressure'),
                 'Pré-carga do gás',
                 (validated) => {
                     comp.pressaoPreCargaBar = validated;
@@ -408,7 +409,7 @@ export const TANK_PROPERTIES_PRESENTER = {
             validateInputWithFeedback(
                 event.target,
                 // O set abaixo da pré-carga aliviaria o próprio gás, e o GAAP não modela o inventário de gás.
-                (value, name) => InputValidator.validateNumber(baseFromDisplay('pressure', value), Math.max(0, Number(comp.pressaoPreCargaBar) || 0), 100, name),
+                (value, name) => InputValidator.validateNumber(baseFromDisplay('pressure', value), Math.max(0, Number(comp.pressaoPreCargaBar) || 0), 100, name, 'pressure'),
                 'Pressão de alívio',
                 (validated) => {
                     comp.pressaoAlivioBar = validated;
@@ -453,16 +454,14 @@ export const TANK_PROPERTIES_PRESENTER = {
 
         const updateFromSlider = (value) => {
             spNum.value = value;
-            comp.setpoint = parseInt(value, 10);
+            comp.setpoint = parsePercentInput(value);
             comp.resetControlador();
             comp.notify(ComponentEventPayloads.setpointUpdate());
             notifyPanelRefresh();
         };
 
         const updateFromInput = (value) => {
-            let parsed = parseInt(value, 10);
-            if (Number.isNaN(parsed)) parsed = 0;
-            const clamped = Math.max(0, Math.min(100, parsed));
+            const clamped = parsePercentInput(value);
             spNum.value = clamped;
             spSlider.value = clamped;
             comp.setpoint = clamped;

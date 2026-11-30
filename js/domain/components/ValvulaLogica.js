@@ -9,10 +9,11 @@ const FATOR_MINIMO_AREA = 0.12;
 const CV_MAX = 800;
 const PERFIL_PERSONALIZADO = 'custom';
 const PERFIL_PADRAO = 'equal_percentage';
-const GPM_PER_M3S = 15850.323141489;
-const PA_PER_PSI = 6894.757293168;
-const WATER_DENSITY_REFERENCE_KG_M3 = 999.016;
-const KV_PER_CV = 0.8649786130809;
+// Convenções do DWSIM (Valve.vb): Kv = Cv/1,16 e ΔP[bar] = (Q[m³/h]/Kv)²·SG, com SG = ρ/1000.
+const KV_PER_CV = 1 / 1.16;
+const SECONDS_PER_HOUR = 3600;
+const PA_PER_BAR = 1e5;
+const SG_REFERENCE_DENSITY_KG_M3 = 1000;
 const TIPOS_CARACTERISTICA = Object.freeze(['equal_percentage', 'linear', 'quick_opening']);
 const LIMIAR_FECHAMENTO_PERCENTUAL = 0.05;
 const LIMIAR_FECHAMENTO_NORMALIZADO = LIMIAR_FECHAMENTO_PERCENTUAL / 100;
@@ -92,10 +93,12 @@ function cvToLossCoeff(cv, areaM2) {
     const safeAreaM2 = Math.max(0, Number(areaM2) || 0);
     if (safeAreaM2 <= 0) return 1e6;
 
+    // K = 2·ΔP/(ρv²) com ΔP = 1e5·(3600·Q/Kv)²·ρ/1000 e v = Q/A: o ρ se cancela.
+    const kv = safeCv * KV_PER_CV;
     return (
-        (2 * PA_PER_PSI * GPM_PER_M3S * GPM_PER_M3S)
-        / WATER_DENSITY_REFERENCE_KG_M3
-    ) * ((safeAreaM2 * safeAreaM2) / (safeCv * safeCv));
+        (2 * PA_PER_BAR * SECONDS_PER_HOUR * SECONDS_PER_HOUR)
+        / SG_REFERENCE_DENSITY_KG_M3
+    ) * ((safeAreaM2 * safeAreaM2) / (kv * kv));
 }
 
 export class ValvulaLogica extends ComponenteFisico {
@@ -115,6 +118,10 @@ export class ValvulaLogica extends ComponenteFisico {
         this.rangeabilidade = perfilPadrao.rangeabilidade;
         this.deltaPAtualBar = 0;
         this.tempoCursoSegundos = perfilPadrao.tempoCursoSegundos;
+        // "Actuator Delay" do DWSIM: tempo morto entre o comando e a abertura (0 = abertura instantânea).
+        this.atrasoAtuadorS = 0;
+        this._relogioAtuadorS = 0;
+        this._comandosAtuador = [];
         this._controleNivelAtivo = false;
         this._controleNivelOwnerId = null;
         this._parametrosManuaisControleNivel = null;
@@ -133,6 +140,7 @@ export class ValvulaLogica extends ComponenteFisico {
             tipoCaracteristica: this.tipoCaracteristica,
             rangeabilidade: this.rangeabilidade,
             tempoCursoSegundos: this.tempoCursoSegundos,
+            atrasoAtuadorS: this.atrasoAtuadorS,
             controleSetpoint: this.estaControladaPorSetpoint(),
             ...extra
         }));
@@ -210,7 +218,12 @@ export class ValvulaLogica extends ComponenteFisico {
         const throttlingLoss = Math.max(0, (1 / Math.max(FATOR_MINIMO_AREA, characteristicFactor)) - 1);
         const lossFromCv = cvToLossCoeff(effectiveCv, hydraulicAreaM2);
         const appliedThrottlingLoss = this.considerarPerdaEstrangulamento ? throttlingLoss : 0;
-        const localLossCoeff = Math.max(0, this.perdaLocalK + appliedThrottlingLoss + lossFromCv);
+        // perdaLocalK é o K da conexão (referido à área do cano); o solver usa K na área estrangulada,
+        // então ele é reescalado por (A_estrangulada / A_cano)². Assim a perda do K não depende da abertura.
+        const areaConexaoM2 = this.getAreaConexaoM2();
+        const razaoAreas = areaConexaoM2 > 0 ? hydraulicAreaM2 / areaConexaoM2 : 1;
+        const perdaLocalKNaAreaHidraulica = this.perdaLocalK * razaoAreas * razaoAreas;
+        const localLossCoeff = Math.max(0, perdaLocalKNaAreaHidraulica + appliedThrottlingLoss + lossFromCv);
 
         return {
             opening: aberturaNormalizada,
@@ -235,10 +248,63 @@ export class ValvulaLogica extends ComponenteFisico {
         }
 
         this.grauAbertura = normalizarAberturaPercentual(valor);
-        if (!this.getSimulationContext().isRunning) this.aberturaEfetiva = this.grauAbertura;
+        const context = this.getSimulationContext();
+        if (!context.isRunning) {
+            this.aberturaEfetiva = this.grauAbertura;
+            this._comandosAtuador.length = 0;
+        } else if (context.usarAtuadorBancadaReal !== true) {
+            this._comandarAtuadorPadrao(this.grauAbertura);
+        }
         this.aberta = this.getAberturaNormalizadaAtual() > 0;
         this._notificarEstado();
         return true;
+    }
+
+    _getAtrasoAtuadorS() {
+        const atraso = Number(this.atrasoAtuadorS);
+        return Number.isFinite(atraso) && atraso > 0 ? atraso : 0;
+    }
+
+    // Atuador padrão (DWSIM): sem atraso a abertura é imediata; com atraso o comando vira tempo morto puro
+    // (fila de comandos com o instante em que foram dados), sem rampa.
+    _comandarAtuadorPadrao(valor) {
+        if (this._getAtrasoAtuadorS() <= 0) {
+            this._comandosAtuador.length = 0;
+            this.aberturaEfetiva = valor;
+            return;
+        }
+
+        const ultimo = this._comandosAtuador.length > 0
+            ? this._comandosAtuador[this._comandosAtuador.length - 1].valor
+            : this.aberturaEfetiva;
+        if (valor === ultimo) return;
+        this._comandosAtuador.push({ tempoS: this._relogioAtuadorS, valor });
+    }
+
+    _aplicarComandosAtuadorVencidos() {
+        const atraso = this._getAtrasoAtuadorS();
+        const limiteS = this._relogioAtuadorS + 1e-9;
+        let ultimoVencido = -1;
+        for (let i = 0; i < this._comandosAtuador.length; i += 1) {
+            if (this._comandosAtuador[i].tempoS + atraso > limiteS) break;
+            ultimoVencido = i;
+        }
+        if (ultimoVencido < 0) return;
+
+        this.aberturaEfetiva = this._comandosAtuador[ultimoVencido].valor;
+        this._comandosAtuador.splice(0, ultimoVencido + 1);
+    }
+
+    // Chamado quando o modelo de atuador muda: leva o estado efetivo ao comando atual (respeitando o atraso).
+    sincronizarAtuadorComComando() {
+        this._comandosAtuador.length = 0;
+        if (!this.getSimulationContext().isRunning) {
+            this.aberturaEfetiva = this.grauAbertura;
+        } else if (this.getSimulationContext().usarAtuadorBancadaReal !== true) {
+            this._comandarAtuadorPadrao(this.grauAbertura);
+        }
+        this.aberta = this.getAberturaNormalizadaAtual() > 0;
+        this._notificarEstado();
     }
 
     _podeEditarParametros(options = {}) {
@@ -367,6 +433,15 @@ export class ValvulaLogica extends ComponenteFisico {
         return true;
     }
 
+    setAtrasoAtuador(valor, options = {}) {
+        if (!this._podeEditarParametros(options)) return false;
+
+        const numero = Number(valor);
+        this.atrasoAtuadorS = clamp(Number.isFinite(numero) ? numero : this.atrasoAtuadorS, 0, 600);
+        this._notificarEstado();
+        return true;
+    }
+
     _iniciarControleNivel(ownerId) {
         if (!this._controleNivelAtivo) {
             this._parametrosManuaisControleNivel = {
@@ -395,6 +470,7 @@ export class ValvulaLogica extends ComponenteFisico {
         const aplicado = this.setAbertura(aberturaComandada, { fromSetpoint: true });
         if (aplicado && fechamentoImediato === true && aberturaComandada <= LIMIAR_FECHAMENTO_PERCENTUAL) {
             this.aberturaEfetiva = 0;
+            this._comandosAtuador.length = 0;
             this.aberta = false;
             this._notificarEstado();
         }
@@ -418,6 +494,7 @@ export class ValvulaLogica extends ComponenteFisico {
             this.tipoCaracteristica = this._parametrosManuaisControleNivel.tipoCaracteristica;
             this.rangeabilidade = this._parametrosManuaisControleNivel.rangeabilidade;
             this.tempoCursoSegundos = this._parametrosManuaisControleNivel.tempoCursoSegundos;
+            this._comandosAtuador.length = 0;
         }
 
         this._controleNivelAtivo = false;
@@ -428,7 +505,20 @@ export class ValvulaLogica extends ComponenteFisico {
 
     atualizarDinamica(dt) {
         const previousOpening = this.aberturaEfetiva;
-        const nextOpening = rampToTarget(previousOpening, this.grauAbertura, dt, this.tempoCursoSegundos);
+        this._relogioAtuadorS += dt > 0 ? dt : 0;
+
+        let nextOpening;
+        if (this.getSimulationContext().usarAtuadorBancadaReal === true) {
+            nextOpening = rampToTarget(previousOpening, this.grauAbertura, dt, this.tempoCursoSegundos);
+        } else {
+            if (this._getAtrasoAtuadorS() <= 0) {
+                this._comandosAtuador.length = 0;
+                this.aberturaEfetiva = this.grauAbertura;
+            } else {
+                this._aplicarComandosAtuadorVencidos();
+            }
+            nextOpening = this.aberturaEfetiva;
+        }
         this.aberturaEfetiva = this.grauAbertura <= LIMIAR_FECHAMENTO_PERCENTUAL
             && nextOpening <= LIMIAR_FECHAMENTO_PERCENTUAL
             ? 0
@@ -442,7 +532,7 @@ export class ValvulaLogica extends ComponenteFisico {
 
     sincronizarMetricasFisicas() {
         super.sincronizarMetricasFisicas();
-        this.fluxoReal = this.estadoHidraulico.saidaVazaoLps;
+        this.fluxoReal = this.estadoHidraulico.vazaoInternaLps ?? this.estadoHidraulico.saidaVazaoLps;
         const parametros = this.getParametrosHidraulicos();
         const context = this.getSimulationContext();
         const fluid = context.queries.getComponentFluid?.(this) || context.fluidoOperante;

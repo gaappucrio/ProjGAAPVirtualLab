@@ -199,6 +199,8 @@ export class BombaLogica extends ComponenteFisico {
 
         this.grauAcionamento = comandoSolicitado;
         if (!context.isRunning) this.acionamentoEfetivo = 0;
+        // Padrão (DWSIM): a rotação segue o comando na hora; a rampa só existe no modo bancada real.
+        else if (context.usarAtuadorBancadaReal !== true) this.acionamentoEfetivo = this.grauAcionamento;
         this.isOn = context.isRunning && this.acionamentoEfetivo > 0.5;
         this.notify(ComponentEventPayloads.state({
             isOn: this.isOn,
@@ -214,7 +216,9 @@ export class BombaLogica extends ComponenteFisico {
         const previousDrive = this.acionamentoEfetivo;
         const acionamentoAlvo = this.getAcionamentoAlvo();
         const bloqueadaPorSetpoint = this.estaBloqueadaPorSetpoint();
-        this.acionamentoEfetivo = rampToTarget(previousDrive, acionamentoAlvo, dt, this.tempoRampaSegundos);
+        this.acionamentoEfetivo = this.getSimulationContext().usarAtuadorBancadaReal === true
+            ? rampToTarget(previousDrive, acionamentoAlvo, dt, this.tempoRampaSegundos)
+            : acionamentoAlvo;
         this.isOn = this.acionamentoEfetivo > 0.5;
 
         if (Math.abs(this.acionamentoEfetivo - previousDrive) > 0.05) {
@@ -226,6 +230,22 @@ export class BombaLogica extends ComponenteFisico {
                 bloqueadaPorSetpoint
             }));
         }
+    }
+
+    // Chamado quando o modelo de atuador muda: ao sair da rampa, a rotação vai direto ao comando atual.
+    sincronizarAtuadorComComando() {
+        const context = this.getSimulationContext();
+        if (!context.isRunning || context.usarAtuadorBancadaReal === true) return;
+
+        this.acionamentoEfetivo = this.getAcionamentoAlvo();
+        this.isOn = this.acionamentoEfetivo > 0.5;
+        this.notify(ComponentEventPayloads.state({
+            isOn: this.isOn,
+            grau: this.getAcionamentoAlvo(),
+            grauManual: this.grauAcionamento,
+            grauEfetivo: this.acionamentoEfetivo,
+            bloqueadaPorSetpoint: this.estaBloqueadaPorSetpoint()
+        }));
     }
 
     onSimulationStop() {
@@ -252,7 +272,7 @@ export class BombaLogica extends ComponenteFisico {
 
     sincronizarMetricasFisicas() {
         super.sincronizarMetricasFisicas();
-        this.fluxoReal = this.estadoHidraulico.saidaVazaoLps;
+        this.fluxoReal = this.estadoHidraulico.vazaoInternaLps ?? this.estadoHidraulico.saidaVazaoLps;
         this.pressaoSucaoAtualBar = this.getPressaoEntradaBar();
         if (this.estadoHidraulico.entradaVazaoLps > EPSILON_FLOW) {
             this.limparSucaoSemLiquido();

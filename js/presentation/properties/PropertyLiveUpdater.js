@@ -15,12 +15,12 @@ import {
     calculateConnectionResidenceTimeS,
     calculateTankResidenceTimeS
 } from '../../domain/services/ResidenceTime.js';
-import { toDisplayValue } from '../units/DisplayUnits.js';
+import { formatUnitValue } from '../units/DisplayUnits.js';
 import { localizeElement, translateLiteral } from '../i18n/LanguageManager.js';
 import { resolvePipePressureProfile } from '../monitoring/PipePressureProfile.js';
 import { resolveSinkPressureProfile } from '../monitoring/SinkPressureProfile.js';
 import { byId, isActive, setValue } from './PropertyDomAdapter.js';
-import { formatMeasuredValue, formatResidenceTime, setFieldValue } from './PropertyValueFormatters.js';
+import { displayPercent, formatMeasuredValue, formatPumpPowerKw, formatResidenceTime, isIdealPipe, setFieldValue } from './PropertyValueFormatters.js';
 import { updateTankControlAvailabilityUI } from './TankSaturationAlertPresenter.js';
 import { syncCustomSelectValue } from './CustomSelect.js';
 
@@ -182,6 +182,9 @@ function updateConnectionValues(engine, connection) {
     setValue('disp-pipe-fluid-viscosity', fluid?.viscosidadeDinamicaPaS ? fluid.viscosidadeDinamicaPaS.toFixed(5) : '0.00000');
     setFieldValue('disp-pipe-deltap', pressureProfile.pressureDropBar, 'pressureDiff', 3);
     setFieldValue('disp-pipe-length', state.lengthM, 'length', 2);
+    setFieldValue('disp-pipe-elevation', engine.getConnectionGeometry?.(connection)?.headGainM || 0, 'length', 2);
+    const idealPipeNotice = byId('pipe-ideal-notice');
+    if (idealPipeNotice) idealPipeNotice.hidden = !isIdealPipe(connection);
     setValue('disp-pipe-residence-time', formatResidenceTime(calculateConnectionResidenceTimeS(
         connection,
         { lengthM: state.lengthM },
@@ -204,7 +207,7 @@ function updateConnectionValues(engine, connection) {
 function updateTankValues(component) {
     const volumeInput = byId('input-volume-tanque');
     if (volumeInput && !isActive(volumeInput)) {
-        volumeInput.value = toDisplayValue('volume', component.volumeAtual).toFixed(2);
+        volumeInput.value = formatUnitValue('volume', component.volumeAtual, 2);
     }
 
     setFieldValue('disp-pressao-tanque', component.pressaoFundoBar, 'pressure', 2);
@@ -341,8 +344,8 @@ function updateValveValues(engine, component, { monitorController } = {}) {
     if (unidadeCoeficienteInput) unidadeCoeficienteInput.disabled = false;
 
     if (abEl && !isActive(numInput) && !isActive(abEl)) {
-        abEl.value = Math.round(component.grauAbertura);
-        if (numInput) numInput.value = Math.round(component.grauAbertura);
+        abEl.value = displayPercent(component.grauAbertura);
+        if (numInput) numInput.value = displayPercent(component.grauAbertura);
     }
     if (perfilInput && !isActive(perfilInput)) perfilInput.value = perfilAtual;
     if (caracteristicaInput && !isActive(caracteristicaInput)) caracteristicaInput.value = component.tipoCaracteristica;
@@ -373,11 +376,13 @@ function updatePumpValues(component, { monitorController } = {}) {
     const acEl = byId('input-acionamento');
     const numInput = byId('val-acionamento');
     if (acEl && !isActive(numInput) && !isActive(acEl)) {
-        acEl.value = Math.round(component.grauAcionamento);
-        if (numInput) numInput.value = Math.round(component.grauAcionamento);
+        acEl.value = displayPercent(component.grauAcionamento);
+        if (numInput) numInput.value = displayPercent(component.grauAcionamento);
     }
     setValue('disp-acionamento-real-bomba', component.acionamentoEfetivo.toFixed(1));
     setFieldValue('disp-vazao-bomba', component.fluxoReal, 'flow', 2);
+    setValue('disp-potencia-hidraulica-bomba', formatPumpPowerKw(component.getPotenciaHidraulicaKw?.()));
+    setValue('disp-potencia-eixo-bomba', formatPumpPowerKw(component.getPotenciaEixoKw?.()));
     setFieldValue('disp-carga-bomba', component.cargaGeradaBar, 'pressureDiff', 2);
     setFieldValue('disp-succao-bomba', component.pressaoSucaoAtualBar, 'pressure', 2);
     setFieldValue('disp-descarga-bomba', component.pressaoDescargaAtualBar, 'pressure', 2);
@@ -412,8 +417,8 @@ function updateHeatExchangerValues(component, engine = null, { monitorController
     setValue('disp-hx-duty', `${(component.cargaTermicaW / 1000).toFixed(2)} kW`);
     setValue('disp-hx-max-duty', `${((component.cargaTermicaMaximaW || 0) / 1000).toFixed(2)} kW`);
     setValue('disp-hx-effectiveness', `${(component.efetividadeAtual * 100).toFixed(1)}%`);
-    setValue('disp-hx-lmtd', `${(component.lmtdC || 0).toFixed(2)} °C`);
-    setValue('disp-hx-pinch', `${(component.pinchPointMinDeltaTC || 0).toFixed(2)} °C`);
+    setValue('disp-hx-lmtd', formatMeasuredValue('temperatureDiff', component.lmtdC || 0, 2));
+    setValue('disp-hx-pinch', formatMeasuredValue('temperatureDiff', component.pinchPointMinDeltaTC || 0, 2));
     setValue('disp-hx-ft', `${(component.fatorCorrecaoLmtd || 1.0).toFixed(2)}`);
     setValue('disp-hx-flow-mode', translateLiteral(component.getModoEscoamento?.(engine) === 'paralelo' ? 'Corrente Paralela (Co-corrente)' : 'Contracorrente'));
 
@@ -428,14 +433,14 @@ function updateHeatExchangerValues(component, engine = null, { monitorController
     setFieldValue('disp-hx-flow', component.vazao1Lps ?? component.fluxoReal, 'flow', 2);
     setFieldValue('disp-hx-temp-in', component.temperaturaEntradaC, 'temperature', 2);
     setFieldValue('disp-hx-temp-out', component.temperaturaSaidaC, 'temperature', 2);
-    setValue('disp-hx-delta-t', (component.deltaTemperaturaC || 0).toFixed(2));
+    setFieldValue('disp-hx-delta-t', component.deltaTemperaturaC || 0, 'temperatureDiff', 2);
     setFieldValue('disp-hx-deltap', component.deltaPAtualBar, 'pressureDiff', 2);
 
     // Corrente 2
     setFieldValue('disp-hx-flow-2', component.vazao2Lps ?? 0, 'flow', 2);
     setFieldValue('disp-hx-temp-in-2', component.temperaturaEntrada2C ?? component.temperaturaServicoC, 'temperature', 2);
     setFieldValue('disp-hx-temp-out-2', component.temperaturaSaida2C ?? component.temperaturaServicoC, 'temperature', 2);
-    setValue('disp-hx-delta-t-2', (component.deltaTemperatura2C || 0).toFixed(2));
+    setFieldValue('disp-hx-delta-t-2', component.deltaTemperatura2C || 0, 'temperatureDiff', 2);
     setFieldValue('disp-hx-deltap-2', component.deltaP2AtualBar ?? 0, 'pressureDiff', 2);
 
     monitorController?.refreshHeatExchanger(component);

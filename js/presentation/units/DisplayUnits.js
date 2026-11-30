@@ -1,34 +1,36 @@
 // Preferencias e conversoes de exibicao da interface.
 
-const P_ATM_DISPLAY_BAR = 1.01325;
+const DEFAULT_P_ATM_DISPLAY_BAR = 1.01325;
+// Patm usada para somar/subtrair nas unidades "abs". Segue a Patm do fluido operante quando a UI informa.
+let displayAtmosphericBar = DEFAULT_P_ATM_DISPLAY_BAR;
 
 // factor: unidade por bar. plainSymbol: símbolo sem referência (usado em ΔP e em pressões já absolutas na base).
+// As unidades manométricas levam o rótulo "(g)" e as absolutas "abs"; ΔP usa plainSymbol (sem sufixo).
 function pressureUnit(label, plainSymbol, factor, step, digits, absolute) {
-    const offsetBar = absolute ? P_ATM_DISPLAY_BAR : 0;
     return {
         label,
         symbol: label,
         plainSymbol,
         factor,
-        fromBase: (v) => (v + offsetBar) * factor,
-        toBase: (v) => (v / factor) - offsetBar,
+        fromBase: (v) => (v + (absolute ? displayAtmosphericBar : 0)) * factor,
+        toBase: (v) => (v / factor) - (absolute ? displayAtmosphericBar : 0),
         step,
         digits
     };
 }
 
 const UNIT_CONFIG = {
-    // Pressão: sem sufixo = manométrica (padrão; 1,5 bar na planta aparece como 150 kPa). "abs" = absoluta
+    // Pressão: "(g)" = manométrica (padrão; 1,5 bar na planta aparece como 150 kPa (g)). "abs" = absoluta
     // (Patm somada na exibição, como o DWSIM guarda). O estado interno do solver continua manométrico em bar.
     pressure: {
         label: 'Pressão',
         default: 'kpa',
         units: {
-            kpa: pressureUnit('kPa', 'kPa', 100, 1, 1, false),
+            kpa: pressureUnit('kPa (g)', 'kPa', 100, 1, 1, false),
             kpaabs: pressureUnit('kPa abs', 'kPa', 100, 1, 1, true),
-            bar: pressureUnit('bar', 'bar', 1, 0.05, 2, false),
+            bar: pressureUnit('bar (g)', 'bar', 1, 0.05, 2, false),
             barabs: pressureUnit('bar abs', 'bar', 1, 0.05, 2, true),
-            psi: pressureUnit('psi', 'psi', 14.5037738, 0.5, 1, false),
+            psi: pressureUnit('psi (g)', 'psi', 14.5037738, 0.5, 1, false),
             psiabs: pressureUnit('psi abs', 'psi', 14.5037738, 0.5, 1, true),
             mca: pressureUnit('mca', 'mca', 1 / 0.0980665, 0.1, 2, false)
         }
@@ -37,7 +39,7 @@ const UNIT_CONFIG = {
         label: 'Vazão',
         default: 'm3h',
         units: {
-            m3s: { label: 'm³/s', symbol: 'm³/s', fromBase: (v) => v / 1000, toBase: (v) => v * 1000, step: 0.001, digits: 3 },
+            m3s: { label: 'm³/s', symbol: 'm³/s', fromBase: (v) => v / 1000, toBase: (v) => v * 1000, step: 0.0001, digits: 5 },
             lps: { label: 'L/s', symbol: 'L/s', fromBase: (v) => v, toBase: (v) => v, step: 0.1, digits: 2 },
             lpm: { label: 'L/min', symbol: 'L/min', fromBase: (v) => v * 60, toBase: (v) => v / 60, step: 1, digits: 1 },
             m3h: { label: 'm³/h', symbol: 'm³/h', fromBase: (v) => v * 3.6, toBase: (v) => v / 3.6, step: 0.1, digits: 2 },
@@ -59,7 +61,7 @@ const UNIT_CONFIG = {
         default: 'm3',
         units: {
             l: { label: 'L', symbol: 'L', fromBase: (v) => v, toBase: (v) => v, step: 1, digits: 1 },
-            m3: { label: 'm³', symbol: 'm³', fromBase: (v) => v / 1000, toBase: (v) => v * 1000, step: 0.01, digits: 3 },
+            m3: { label: 'm³', symbol: 'm³', fromBase: (v) => v / 1000, toBase: (v) => v * 1000, step: 0.01, digits: 4 },
             gal: { label: 'gal', symbol: 'gal', fromBase: (v) => v * 0.264172052, toBase: (v) => v / 0.264172052, step: 0.5, digits: 1 }
         }
     },
@@ -109,9 +111,35 @@ function getUnitEntry(category) {
             digits: selected.digits
         };
     }
+    if (category === 'temperatureDiff') {
+        // Diferença de temperatura: sem o deslocamento de zero da escala (°C e K iguais; °F só o fator 9/5).
+        const selected = UNIT_CONFIG.temperature.units[unitPreferences.temperature];
+        if (!selected) return null;
+        const factor = unitPreferences.temperature === 'f' ? 9 / 5 : 1;
+        return {
+            label: selected.symbol,
+            symbol: selected.symbol,
+            fromBase: (v) => v * factor,
+            toBase: (v) => v / factor,
+            step: selected.step,
+            digits: selected.digits
+        };
+    }
     const config = UNIT_CONFIG[category];
     const unitId = unitPreferences[category];
     return config?.units?.[unitId] || null;
+}
+
+// Patm usada na conversão manométrica <-> absoluta da exibição (Patm do fluido operante, quando conhecida).
+export function setDisplayAtmosphericPressureBar(patmBar) {
+    const next = Number.isFinite(patmBar) && patmBar > 0 ? patmBar : DEFAULT_P_ATM_DISPLAY_BAR;
+    if (Math.abs(next - displayAtmosphericBar) < 1e-12) return;
+    displayAtmosphericBar = next;
+    listeners.forEach((listener) => listener(getUnitPreferences()));
+}
+
+export function getDisplayAtmosphericPressureBar() {
+    return displayAtmosphericBar;
 }
 
 export function getUnitPreferences() {
@@ -134,6 +162,10 @@ export function getUnitStep(category) {
     return getUnitEntry(category)?.step ?? 1;
 }
 
+export function getUnitDigits(category) {
+    return getUnitEntry(category)?.digits ?? 2;
+}
+
 export function toDisplayValue(category, baseValue) {
     const unit = getUnitEntry(category);
     if (!unit || !Number.isFinite(baseValue)) return 0;
@@ -150,7 +182,8 @@ export function formatUnitValue(category, baseValue, digits = null) {
     if (!Number.isFinite(baseValue)) return '';
     const unit = getUnitEntry(category);
     if (!unit) return String(baseValue);
-    const resolvedDigits = digits ?? unit.digits ?? 2;
+    // As casas da unidade são um piso: m³/s ou m³ pedem mais casas que o padrão de 2 dos chamadores.
+    const resolvedDigits = Math.max(digits ?? 0, unit.digits ?? 2);
     return unit.fromBase(baseValue).toFixed(resolvedDigits);
 }
 

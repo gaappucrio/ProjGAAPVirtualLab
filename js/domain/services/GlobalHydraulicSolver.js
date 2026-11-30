@@ -10,6 +10,9 @@
 // Convenções: pressões manométricas em bar, vazões em L/s, ramos unidirecionais (um ramo cuja
 // força motriz se inverte fecha, como uma válvula de retenção; o DWSIM dinâmico também não
 // modela fluxo reverso).
+//
+// Separação de coluna (DVCM): nó interno que cairia abaixo da pressão de vapor vira uma cavidade de
+// vapor (pressão fixa em Pv, volume rastreado entre passos) em vez de pressão sub-vapor monofásica.
 
 import { BombaLogica } from '../components/BombaLogica.js';
 import { DrenoLogico } from '../components/DrenoLogico.js';
@@ -18,7 +21,7 @@ import { TanqueLogico } from '../components/TanqueLogico.js';
 import { TrocadorCalorLogico } from '../components/TrocadorCalorLogico.js';
 import { ValvulaLogica } from '../components/ValvulaLogica.js';
 import { referenciaPerdaBocal } from '../components/BocalHidraulico.js';
-import { cloneFluido, mixFluidos } from '../components/Fluido.js';
+import { calculateSensibleEnthalpyJkg, calculateSpecificHeatAtTemp, cloneFluido, mixFluidos } from '../components/Fluido.js';
 import {
     BAR_TO_PA,
     DEFAULT_ATMOSPHERIC_PRESSURE_BAR,
@@ -56,6 +59,8 @@ const PUMP_REVERSE_RESISTANCE_BAR_PER_LPS = 1e3;
 const PUMP_CURVE_RANGE_TOLERANCE = 1e-4;
 // Inclinação mínima da curva do colchão fora da faixa de volume (bar/L), para ela nunca ficar plana.
 const MIN_TANK_GAS_SLOPE_BAR_PER_L = 1e-3;
+const CAVITY_MAX_PIPE_VOLUME_FRACTION = 1;
+const CAVITY_MIN_VOLUME_L = 1e-9;
 
 function isStream2Port(portId) {
     return portId === 'in2' || portId === 'out2' || portId === '2';
@@ -160,6 +165,7 @@ export class GlobalHydraulicSolver {
         this.hydraulicModel = hydraulicModel;
         this.previousComponentLinkFlows = new Map();
         this.previousNodePressures = new Map();
+        this.cavityVolumesL = new Map();
         this.metrics = {
             mode: 'global',
             lastIterations: 0,
@@ -187,6 +193,7 @@ export class GlobalHydraulicSolver {
         this.propagateConnectionFluids(network, solution);
         this.hydraulicModel.rebuildComponentHydraulicStateFromConnections();
         this.storeNodePressuresOnComponents(network, solution);
+        this.updateCavityVolumes(network, solution);
         this.applyPumpMetrics(network, solution);
         this.reportVaporPressureViolations(network, solution);
         this.reportBlockedFloatingLoops(network, analysis);
@@ -207,6 +214,7 @@ export class GlobalHydraulicSolver {
     reset() {
         this.previousComponentLinkFlows.clear();
         this.previousNodePressures.clear();
+        this.cavityVolumesL.clear();
     }
 
     // ------------------------------------------------------------------
@@ -298,7 +306,8 @@ export class GlobalHydraulicSolver {
         this.assignPumpSuctionAreas(links);
         this.assignMonitorSinks(nodes, links);
         this.markParallelIdealBranches(links);
-        this.reconcilePreviousFlows(links);
+        this.assignCavityNodes(nodes, links);
+        this.reconcilePreviousFlows(links, nodes);
 
         return { nodes, links, componentById, dt };
     }
@@ -499,7 +508,8 @@ export class GlobalHydraulicSolver {
     // Garante que as vazões anteriores (usadas no termo de inércia dQ/dt) respeitem a continuidade
     // através de equipamentos passantes sem volume acumulado, evitando picos artificiais de golpe de
     // aríete quando um snapshot legado ou uma edição de topologia traz vazões em série incompatíveis.
-    reconcilePreviousFlows(links) {
+    reconcilePreviousFlows(links, nodes = new Map()) {
+        const hasCavity = (nodeId) => (nodes.get(nodeId)?.cavityVolumeL || 0) > 0;
         const internalLinks = links.filter((link) => link.kind !== 'connection' && !link.tankInternal);
         if (internalLinks.length === 0) return;
 
@@ -527,6 +537,7 @@ export class GlobalHydraulicSolver {
                 }
 
                 if (incoming.length === 0 || outgoing.length === 0) return;
+                if (hasCavity(internalLink.from) || hasCavity(internalLink.to)) return;
                 const sumIn = incoming.reduce((sum, link) => sum + link.previousFlowLps, 0);
                 const sumOut = outgoing.reduce((sum, link) => sum + link.previousFlowLps, 0);
                 const consistentFlow = Math.min(sumIn, sumOut);
@@ -534,6 +545,128 @@ export class GlobalHydraulicSolver {
                 if (scalePreviousFlows(outgoing, consistentFlow)) changed = true;
             });
             if (!changed) break;
+        }
+    }
+
+    assignCavityNodes(nodes, links) {
+        const capacityL = new Map();
+        const vaporGauge = new Map();
+        links.forEach((link) => {
+            if (link.tankInternal) return;
+            const atm = finiteNumber(link.fluid?.pressaoAtmosfericaBar, DEFAULT_ATMOSPHERIC_PRESSURE_BAR);
+            const vapor = Math.max(0, finiteNumber(link.fluid?.pressaoVaporBar, 0)) - atm;
+            [link.from, link.to].forEach((nodeId) => {
+                vaporGauge.set(nodeId, Math.max(vaporGauge.get(nodeId) ?? -Infinity, vapor));
+                if (link.kind === 'connection' && link.inertanceBarPerLpsPerS > 0) {
+                    const lengthM = Math.max(0, finiteNumber(link.geometry?.lengthM, 0));
+                    capacityL.set(nodeId, (capacityL.get(nodeId) || 0) + (link.pipeAreaM2 * lengthM * 1000 * CAVITY_MAX_PIPE_VOLUME_FRACTION));
+                }
+            });
+        });
+        nodes.forEach((node) => {
+            const eligible = node.fixedPressureBar === null && node.boundaryKind === null
+                && !(node.component instanceof TanqueLogico) && (capacityL.get(node.id) || 0) > 0;
+            node.cavityCapacityL = eligible ? capacityL.get(node.id) : 0;
+            node.vaporGaugeBar = vaporGauge.get(node.id) ?? -DEFAULT_ATMOSPHERIC_PRESSURE_BAR;
+            node.cavityVolumeL = eligible ? Math.min(node.cavityCapacityL, this.cavityVolumesL.get(node.id) || 0) : 0;
+        });
+    }
+
+    isInertiaDrivenSeparation(network, node, flows, pressureBar) {
+        let pullBar = 0;
+        network.links.forEach((link) => {
+            if (link.kind !== 'connection' || !link.open || !(link.inertiaCoeff > 0)) return;
+            const accelerationBar = link.inertiaCoeff * (flows[link.index] - link.previousFlowLps);
+            if (link.from === node.id) pullBar += Math.max(0, -accelerationBar);
+            if (link.to === node.id) pullBar += Math.max(0, accelerationBar);
+        });
+        return pressureBar + pullBar >= node.vaporGaugeBar;
+    }
+
+    updateColumnSeparation(network, flows, pressures, nodeState) {
+        const dt = network.dt;
+        if (!(dt > 0)) return false;
+        let changed = false;
+        network.nodes.forEach((node) => {
+            if (!(node.cavityCapacityL > 0)) return;
+            const state = nodeState.get(node.id);
+            if (state.cavity) {
+                const growthLps = -this.nodeImbalanceLps(network, node.id, flows, state);
+                const endVolumeL = node.cavityVolumeL + (growthLps * dt);
+                if (endVolumeL < -STATUS_FLOW_TOLERANCE_LPS * dt) {
+                    state.cavity = false;
+                    state.fixed = false;
+                    state.injectionLps = -node.cavityVolumeL / dt;
+                    changed = true;
+                } else if (endVolumeL > node.cavityCapacityL + (STATUS_FLOW_TOLERANCE_LPS * dt)) {
+                    state.cavity = false;
+                    state.fixed = false;
+                    state.cavitySaturated = true;
+                    state.injectionLps = (node.cavityCapacityL - node.cavityVolumeL) / dt;
+                    changed = true;
+                }
+                return;
+            }
+            if (state.cavitySaturated) return;
+            const pressureBar = pressures.get(node.id) ?? state.pressureBar;
+            if (!(pressureBar < node.vaporGaugeBar - STATUS_PRESSURE_TOLERANCE_BAR)) return;
+            if (!(node.cavityVolumeL > 0) && !this.isInertiaDrivenSeparation(network, node, flows, pressureBar)) return;
+            state.cavity = true;
+            state.fixed = true;
+            state.pressureBar = node.vaporGaugeBar;
+            state.injectionLps = 0;
+            changed = true;
+        });
+        return changed;
+    }
+
+    updateCavityVolumes(network, solution) {
+        const { flows, nodeState } = solution;
+        const next = new Map();
+        const tags = [];
+        let totalL = 0;
+        network.nodes.forEach((node) => {
+            if (!(node.cavityCapacityL > 0)) return;
+            const state = nodeState.get(node.id);
+            if (!state.cavity && !(node.cavityVolumeL > 0)) return;
+            let netInflowLps = 0;
+            network.links.forEach((link) => {
+                if (!link.open) return;
+                if (link.to === node.id) netInflowLps += flows[link.index];
+                if (link.from === node.id) netInflowLps -= flows[link.index];
+            });
+            const growthLps = -netInflowLps;
+            const volumeL = Math.min(node.cavityCapacityL, Math.max(0, node.cavityVolumeL + (growthLps * network.dt)));
+            const estado = node.component?.estadoHidraulico;
+            if (estado) {
+                if (!estado.cavidadePorPorta) estado.cavidadePorPorta = {};
+                estado.cavidadePorPorta[node.port] = { volumeL, crescimentoLps: growthLps };
+                network.links.forEach((link) => {
+                    if (link.component !== node.component || link.kind === 'connection' || link.tankInternal) return;
+                    const internalFlowLps = link.open ? Math.max(0, flows[link.index]) : 0;
+                    if (link.kind === 'hx') {
+                        if (!estado.vazaoInternaPorCorrente) estado.vazaoInternaPorCorrente = {};
+                        estado.vazaoInternaPorCorrente[link.streamId] = internalFlowLps;
+                    } else {
+                        estado.vazaoInternaLps = internalFlowLps;
+                    }
+                });
+            }
+            if (!(volumeL > CAVITY_MIN_VOLUME_L)) return;
+            next.set(node.id, volumeL);
+            totalL += volumeL;
+            const tag = node.component?.tag;
+            if (tag && !tags.includes(tag)) tags.push(tag);
+        });
+        this.cavityVolumesL = next;
+        if (tags.length > 0) {
+            this.metrics.lastDiagnostics.push({
+                code: 'global_column_separation',
+                severity: 'info',
+                componentTags: tags,
+                cavityVolumeL: totalL,
+                message: 'Separacao de coluna em ' + tags.join(', ') + ': cavidade de vapor de ' + totalL.toFixed(3) + ' L.'
+            });
         }
     }
 
@@ -665,7 +798,7 @@ export class GlobalHydraulicSolver {
     }
 
     createHeatExchangerLink(exchanger, streamId, from, to) {
-        const parametros = exchanger.getParametrosHidraulicos();
+        const parametros = exchanger.getParametrosHidraulicos(streamId);
         const fluid = exchanger.getFluidoEntradaMisturadoPorPorta?.(streamId === 2 ? 'in2' : 'in1', null)
             || this.context.getComponentFluid(exchanger)
             || this.context.fluidoOperante;
@@ -744,8 +877,9 @@ export class GlobalHydraulicSolver {
     }
 
     // NPSH disponível na sucção e o fator de cavitação que ele impõe à curva da bomba.
-    // Definição do Hydraulic Institute: carga total absoluta no bocal de sucção (estática + v²/2g)
-    // menos a carga da pressão de vapor. O DWSIM (Pump.vb) não soma o v²/2g.
+    // Padrão (como o DWSIM, Pump.vb): NPSHa = (P_abs,sucção − Pvap)/(ρ·g), só estático.
+    // Com "NPSHa realista" (context.usarNpshaRealista) vale a definição do Hydraulic Institute: carga
+    // total absoluta no bocal de sucção (estática + v²/2g) menos a carga da pressão de vapor.
     evaluatePumpSuction(link, flowLps, suctionPressureBar) {
         const pump = link.component;
         const q = Math.max(0, flowLps);
@@ -755,7 +889,9 @@ export class GlobalHydraulicSolver {
         // A pressão estática não pode cair abaixo da pressão de vapor: abaixo dela o líquido vaporiza
         // na própria linha de sucção (separação de coluna) e não sobra NPSH algum, mesmo com carga cinética.
         const staticMarginBar = atmosphericBar + suctionPressureBar - vaporBar;
-        const velocityHeadWeight = Math.min(1, Math.max(0, staticMarginBar / NPSH_VELOCITY_HEAD_RAMP_BAR));
+        const velocityHeadWeight = this.context.usarNpshaRealista === true
+            ? Math.min(1, Math.max(0, staticMarginBar / NPSH_VELOCITY_HEAD_RAMP_BAR))
+            : 0;
         const velocityHeadM = velocityHeadWeight * ((velocityMps * velocityMps) / (2 * GRAVITY));
         const npshAvailableM = staticMarginBar > 0
             ? ((staticMarginBar * BAR_TO_PA) / (link.density * GRAVITY)) + velocityHeadM
@@ -832,11 +968,14 @@ export class GlobalHydraulicSolver {
 
         const nodeState = new Map();
         network.nodes.forEach((node) => {
+            const pinned = node.cavityVolumeL > 0;
             nodeState.set(node.id, {
-                fixed: node.fixedPressureBar !== null,
-                pressureBar: node.fixedPressureBar ?? finiteNumber(this.previousNodePressures.get(node.id), 0),
+                fixed: node.fixedPressureBar !== null || pinned,
+                pressureBar: pinned ? node.vaporGaugeBar : (node.fixedPressureBar ?? finiteNumber(this.previousNodePressures.get(node.id), 0)),
                 injectionLps: 0,
-                capped: false
+                capped: false,
+                cavity: pinned,
+                cavitySaturated: false
             });
         });
         // Vaso fechado já no limite (gás no piso): sem espaço, o colchão começa travado. Partir dele
@@ -855,6 +994,7 @@ export class GlobalHydraulicSolver {
         let totalIterations = 0;
         let converged = false;
         let settled = false;
+        let statusNotSettled = false;
         let passes = 0;
 
         const solvePass = () => {
@@ -874,8 +1014,23 @@ export class GlobalHydraulicSolver {
             passes += 1;
         };
 
+        // Estados ativos já resolvidos (assinatura, cópia do estado e violação). Se o conjunto ativo repete
+        // uma assinatura, a sequência é um ciclo e nunca assentará; se estoura os passes, idem. Nos dois
+        // casos o último estado do ciclo pode ser absurdo (vazões fora do teto, massa aberta), então
+        // resolve-se de novo o estado visitado de menor violação em vez do último.
+        const visited = [];
+        const seenSignatures = new Set();
+        let cycleDetected = false;
         while (passes < MAX_STATUS_PASSES) {
+            const signature = this.activeSetSignature(network, nodeState);
+            if (seenSignatures.has(signature)) {
+                cycleDetected = true;
+                break;
+            }
+            seenSignatures.add(signature);
+            const snapshot = this.snapshotActiveSet(network, nodeState);
             solvePass();
+            visited.push({ snapshot, violation: this.activeSetViolation(network, flows, nodeState) });
             if (!this.updateStatuses(network, flows, pressures, nodeState)) {
                 settled = true;
                 break;
@@ -883,23 +1038,32 @@ export class GlobalHydraulicSolver {
         }
         if (!settled) {
             // O updateStatuses deixou vazões de partida (zero nos ramos fechados, chute nos abertos);
-            // um último passe resolve a rede com os estados finais para devolver vazões e pressões
+            // um último passe resolve a rede com o estado escolhido para devolver vazões e pressões
             // consistentes entre si (massa fechando em cada nó).
+            const best = visited.reduce((winner, entry) => (
+                !winner || this.compareViolations(entry.violation, winner.violation) < 0 ? entry : winner
+            ), null);
+            if (best) this.restoreActiveSet(network, nodeState, best.snapshot);
             solvePass();
+            statusNotSettled = true;
             this.metrics.lastDiagnostics.push({
                 code: 'global_status_not_settled',
                 severity: 'warning',
-                message: 'Os estados ativos (retenções, tetos de vazão) não se estabilizaram no limite de passes; a rede foi resolvida com os últimos estados.'
+                message: cycleDetected
+                    ? 'Os estados ativos (retenções, tetos de vazão) entraram em ciclo; a rede foi resolvida com o estado de menor violação entre os visitados.'
+                    : 'Os estados ativos (retenções, tetos de vazão) não se estabilizaram no limite de passes; a rede foi resolvida com o estado de menor violação entre os visitados.'
             });
         }
 
         this.metrics.lastIterations = totalIterations;
         this.metrics.lastStatusPasses = passes;
         this.metrics.lastError = this.calculateMassResidual(network, flows, nodeState);
+        // maxIterationsHit é o contador que o InvariantChecker lê: tanto a falta de convergência do Newton
+        // quanto o conjunto ativo que não assenta contam como uma chamada no limite (uma vez por chamada).
+        if (statusNotSettled || !converged) this.metrics.maxIterationsHit += 1;
         if (converged) {
             this.metrics.convergedCount += 1;
         } else {
-            this.metrics.maxIterationsHit += 1;
             this.metrics.lastDiagnostics.push({
                 code: 'global_not_converged',
                 severity: 'warning',
@@ -908,6 +1072,65 @@ export class GlobalHydraulicSolver {
         }
 
         return { flows, pressures, nodeState };
+    }
+
+    // Assinatura do conjunto ativo: estado (fixo, no teto, monitor, alívio) e injeção de cada nó e
+    // abertura/teto aplicado de cada ramo. Dois passes com a mesma assinatura resolvem a mesma rede.
+    activeSetSignature(network, nodeState) {
+        const parts = [];
+        network.nodes.forEach((node) => {
+            const state = nodeState.get(node.id);
+            parts.push(`${node.id}|${state.fixed ? 1 : 0}${state.capped ? 1 : 0}${state.monitoring ? 1 : 0}${state.relieving ? 1 : 0}${state.cavity ? 1 : 0}${state.cavitySaturated ? 1 : 0}|${state.injectionLps.toFixed(6)}`);
+        });
+        network.links.forEach((link) => {
+            parts.push(`${link.index}|${link.open ? 1 : 0}|${link.appliedCapLps == null ? '-' : link.appliedCapLps.toFixed(6)}`);
+        });
+        return parts.join(';');
+    }
+
+    snapshotActiveSet(network, nodeState) {
+        return {
+            nodes: new Map([...nodeState.entries()].map(([nodeId, state]) => [nodeId, { ...state }])),
+            links: network.links.map((link) => ({ open: link.open, appliedCapLps: link.appliedCapLps }))
+        };
+    }
+
+    restoreActiveSet(network, nodeState, snapshot) {
+        snapshot.nodes.forEach((saved, nodeId) => Object.assign(nodeState.get(nodeId), saved));
+        network.links.forEach((link, index) => {
+            link.open = snapshot.links[index].open;
+            link.appliedCapLps = snapshot.links[index].appliedCapLps;
+        });
+    }
+
+    // Violação de um estado já resolvido: { massLps, consistency }. massLps é o resíduo de massa (que inclui
+    // o teto das fontes); consistency (bar ou L/s) desempata estados sem violação de massa: fronteira no
+    // teto com pressão acima da nominal, ramo aberto com vazão reversa e ramo fechado que a pressão abriria.
+    activeSetViolation(network, flows, nodeState) {
+        let consistency = 0;
+        nodeState.forEach((state, nodeId) => {
+            const node = network.nodes.get(nodeId);
+            if (state.capped && node.fixedPressureBar !== null) {
+                consistency = Math.max(consistency, state.pressureBar - node.fixedPressureBar);
+            }
+        });
+        network.links.forEach((link) => {
+            if (link.forcedClosed || link.appliedCapLps != null) return;
+            if (link.open) {
+                if (!link.bidirectional) consistency = Math.max(consistency, -flows[link.index]);
+                return;
+            }
+            let drivingBar = (nodeState.get(link.from)?.pressureBar ?? 0) - (nodeState.get(link.to)?.pressureBar ?? 0);
+            if (link.kind === 'connection') drivingBar += link.staticHeadBar;
+            if (link.kind === 'pump') drivingBar += this.pumpBoostBar(link, 0, 1);
+            consistency = Math.max(consistency, drivingBar);
+        });
+        return { massLps: this.calculateMassResidual(network, flows, nodeState), consistency };
+    }
+
+    compareViolations(a, b) {
+        if (Math.abs(a.massLps - b.massLps) > STATUS_FLOW_TOLERANCE_LPS) return a.massLps - b.massLps;
+        return a.consistency - b.consistency;
     }
 
     // A carga da bomba depende do NPSH disponível, que depende da pressão de sucção resolvida pela rede.
@@ -1150,6 +1373,10 @@ export class GlobalHydraulicSolver {
     // Atualiza estados ativos; retorna true se algum estado mudou e a rede precisa ser resolvida de novo.
     updateStatuses(network, flows, pressures, nodeState) {
         let changed = false;
+        // Ramos reabertos agora levam só um chute de vazão (initialFlowGuess), não uma solução: o teto da
+        // fonte não pode ser avaliado com ele. Fazê-lo travava a fonte por um chute alto, e o conjunto ativo
+        // passava a ciclar (fixo → reaberto → no teto → solto) sem nunca resolver a rede com o ramo aberto.
+        const reopenedLinks = new Set();
 
         network.links.forEach((link) => {
             if (link.forcedClosed || link.appliedCapLps != null) return;
@@ -1171,6 +1398,7 @@ export class GlobalHydraulicSolver {
             if (drivingBar > STATUS_PRESSURE_TOLERANCE_BAR) {
                 link.open = true;
                 flows[link.index] = this.initialFlowGuess(link);
+                reopenedLinks.add(link);
                 changed = true;
             }
         });
@@ -1181,6 +1409,7 @@ export class GlobalHydraulicSolver {
             // Fonte de um grupo com dreno monitor: o teto é aplicado no dreno (updateMonitorSinks), e a
             // fonte nunca solta a pressão.
             if (node.monitoredBySinkId != null) return;
+            if (network.links.some((link) => reopenedLinks.has(link) && link.from === node.id)) return;
             const effectiveCapLps = this.getEffectiveNodeFlowCapLps(network, node, flows);
             if (effectiveCapLps === null) return;
             const state = nodeState.get(node.id);
@@ -1208,6 +1437,7 @@ export class GlobalHydraulicSolver {
 
         if (this.updateTankCushionCaps(network, flows, pressures, nodeState)) changed = true;
         if (this.updateReliefValves(network, flows, pressures, nodeState)) changed = true;
+        if (this.updateColumnSeparation(network, flows, pressures, nodeState)) changed = true;
         if (this.releaseConflictingCaps(network, flows, nodeState)) changed = true;
         return changed;
     }
@@ -1392,6 +1622,17 @@ export class GlobalHydraulicSolver {
             if (state.fixed) return;
             maxResidual = Math.max(maxResidual, Math.abs((balance.get(nodeId) || 0) + state.injectionLps));
         });
+        // Nós de pressão fixa absorvem o desbalanço e ficam fora do laço acima; para as fontes o que importa
+        // é a vazão de saída não passar do teto (um estado ativo errado a deixava em 250 mil L/s sem aviso).
+        network.nodes.forEach((node) => {
+            if (node.boundaryKind !== 'source' || node.monitoredBySinkId != null || node.flowCapLps === null) return;
+            const capLps = this.getEffectiveNodeFlowCapLps(network, node, flows);
+            if (!Number.isFinite(capLps)) return;
+            const outflowLps = network.links
+                .filter((link) => link.open && link.from === node.id)
+                .reduce((sum, link) => sum + Math.max(0, flows[link.index]), 0);
+            maxResidual = Math.max(maxResidual, outflowLps - capLps);
+        });
         return maxResidual;
     }
 
@@ -1440,8 +1681,10 @@ export class GlobalHydraulicSolver {
                     / (activeFlowLps * 0.002)
                 : 0;
 
-            connection.transientFlowLps = activeFlowLps;
-            connection.lastResolvedFlowLps = activeFlowLps;
+            // A memória de inércia (lida como previousFlowLps no passo seguinte) guarda a vazão SEM truncar
+            // pelo EPSILON: com dt pequeno o incremento por passo fica abaixo dele e a vazão nunca partiria.
+            connection.transientFlowLps = flowLps;
+            connection.lastResolvedFlowLps = flowLps;
             connection._activeTick = activeFlowLps > 0;
 
             state.flowLps = activeFlowLps;
@@ -1473,9 +1716,35 @@ export class GlobalHydraulicSolver {
         });
     }
 
+    // Aquecimento da bomba como no DWSIM (Pump.vb, modo curvas: H2 = Hi + potência·eficiência/vazão mássica):
+    // só a parte hidráulica vira entalpia, Δh = ΔP/ρ. A temperatura de saída T2 resolve h(T2) = h(T1) + ΔP/ρ
+    // com a entalpia sensível do fluido (cp varia com T). Sem vazão ou sem ganho de pressão, nada muda.
+    pumpOutletFluid(pumpLink, inletFluid, solution) {
+        if (!inletFluid || !pumpLink?.open) return inletFluid;
+        const flowLps = solution.flows[pumpLink.index];
+        const deltaPBar = (solution.pressures.get(pumpLink.to) ?? 0) - (solution.pressures.get(pumpLink.from) ?? 0);
+        if (!(flowLps > EPSILON_FLOW) || !(deltaPBar > 0)) return inletFluid;
+        const density = positiveNumber(inletFluid.densidade, pumpLink.density);
+        const deltaHJkg = (deltaPBar * BAR_TO_PA) / density;
+        const inletTemperatureC = finiteNumber(inletFluid.temperatura, 25);
+        const inletEnthalpyJkg = calculateSensibleEnthalpyJkg(inletFluid, inletTemperatureC);
+
+        // Newton em h(T) = h1 + Δh (dh/dT = cp); converge em poucas iterações (ΔT é de décimos de kelvin).
+        let outletTemperatureC = inletTemperatureC + (deltaHJkg / calculateSpecificHeatAtTemp(inletFluid, inletTemperatureC));
+        for (let i = 0; i < 20; i += 1) {
+            const residualJkg = calculateSensibleEnthalpyJkg(inletFluid, outletTemperatureC) - inletEnthalpyJkg - deltaHJkg;
+            const correctionC = residualJkg / calculateSpecificHeatAtTemp(inletFluid, outletTemperatureC);
+            outletTemperatureC -= correctionC;
+            if (!Number.isFinite(correctionC) || Math.abs(correctionC) < 1e-9) break;
+        }
+        if (!Number.isFinite(outletTemperatureC)) return inletFluid;
+        return cloneFluido(inletFluid, { temperatura: outletTemperatureC });
+    }
+
     // Propaga fluido e temperatura em ordem topológica pelos ramos com escoamento, já com as vazões
-    // resolvidas neste passo (mistura nos nós, conteúdo dos tanques, saída do trocador de calor).
-    propagateConnectionFluids(network) {
+    // resolvidas neste passo (mistura nos nós, conteúdo dos tanques, saída do trocador de calor, aquecimento
+    // da bomba).
+    propagateConnectionFluids(network, solution) {
         const connectionLinks = network.links.filter((link) => link.kind === 'connection');
         const flowingLinks = connectionLinks.filter((link) => this.context.getConnectionState(link.connection).flowLps > 0);
         const incomingByComponent = new Map();
@@ -1534,6 +1803,13 @@ export class GlobalHydraulicSolver {
                 const outlet1 = inlet1 ? cloneFluido(inlet1, { temperatura: outletTemperature(1, result.t1Out, inlet1) }) : null;
                 const outlet2 = inlet2 ? cloneFluido(inlet2, { temperatura: outletTemperature(2, result.t2Out, inlet2) }) : null;
                 fluidForLink = (link) => (isStream2Port(link.connection.sourceEndpoint?.portId) ? outlet2 : outlet1);
+            } else if (component instanceof BombaLogica) {
+                const inlet = mixIncoming(component)
+                    || this.context.getComponentFluid(component)
+                    || this.context.fluidoOperante;
+                const pumpLink = network.links.find((link) => link.kind === 'pump' && link.component === component);
+                const fluid = this.pumpOutletFluid(pumpLink, inlet, solution);
+                fluidForLink = () => fluid;
             } else {
                 const fluid = mixIncoming(component)
                     || this.context.getComponentFluid(component)
@@ -1651,7 +1927,7 @@ export class GlobalHydraulicSolver {
             const pressureBar = solution.pressures.get(link.from);
             const atmosphericBar = finiteNumber(link.fluid?.pressaoAtmosfericaBar, DEFAULT_ATMOSPHERIC_PRESSURE_BAR);
             const vaporBar = Math.max(0, finiteNumber(link.fluid?.pressaoVaporBar, 0));
-            if (Number.isFinite(pressureBar) && pressureBar + atmosphericBar < vaporBar) {
+            if (Number.isFinite(pressureBar) && pressureBar + atmosphericBar < vaporBar - STATUS_PRESSURE_TOLERANCE_BAR) {
                 const tag = link.source?.tag || link.component?.tag;
                 if (tag && !offending.includes(tag)) offending.push(tag);
             }

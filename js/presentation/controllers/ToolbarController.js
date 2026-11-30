@@ -33,6 +33,13 @@ export function setupToolbar({ engine, onClearCanvas, onTopologyVisualChange, on
     const relativeHeightToggle = document.getElementById('toggle-relative-height');
     const relativeHeightNote = document.getElementById('toolbar-height-note');
     const steadyStateIndicator = document.getElementById('steady-state-indicator');
+    const physicalModelTitle = document.getElementById('physical-model-title');
+    const npshaToggle = document.getElementById('toggle-npsha-realista');
+    const npshaLabel = npshaToggle?.closest('label');
+    const npshaText = npshaLabel?.querySelector('span');
+    const benchActuatorToggle = document.getElementById('toggle-atuador-bancada');
+    const benchActuatorLabel = benchActuatorToggle?.closest('label');
+    const benchActuatorText = benchActuatorLabel?.querySelector('span');
     const relativeHeightLabel = relativeHeightToggle?.closest('label');
     const relativeHeightText = relativeHeightLabel?.querySelector('span');
     const languageToggle = document.getElementById('toggle-language');
@@ -124,6 +131,20 @@ export function setupToolbar({ engine, onClearCanvas, onTopologyVisualChange, on
         }
     }
 
+    // Toggles de "Modelo físico": o padrão (desligado) segue o DWSIM.
+    function updatePhysicalModelUI() {
+        if (physicalModelTitle) physicalModelTitle.textContent = t('toolbar.physicalModel');
+        if (npshaText) npshaText.textContent = t('toolbar.npshaRealistic');
+        if (npshaLabel) npshaLabel.title = t('toolbar.npshaRealisticTitle');
+        if (benchActuatorText) benchActuatorText.textContent = t('toolbar.benchActuator');
+        if (benchActuatorLabel) benchActuatorLabel.title = t('toolbar.benchActuatorTitle');
+    }
+
+    function syncPhysicalModelToggles(config = engine) {
+        if (npshaToggle) npshaToggle.checked = config.usarNpshaRealista === true;
+        if (benchActuatorToggle) benchActuatorToggle.checked = config.usarAtuadorBancadaReal === true;
+    }
+
     function formatSeconds(value) {
         return Number(value || 0).toFixed(1);
     }
@@ -202,6 +223,8 @@ export function setupToolbar({ engine, onClearCanvas, onTopologyVisualChange, on
     updateRunButtonUI(engine.isRunning);
     relativeHeightToggle.checked = engine.usarAlturaRelativa;
     updateRelativeHeightUI(engine.usarAlturaRelativa);
+    updatePhysicalModelUI();
+    syncPhysicalModelToggles();
     updateLanguageUI();
     updateSteadyStateUI(true);
 
@@ -217,6 +240,16 @@ export function setupToolbar({ engine, onClearCanvas, onTopologyVisualChange, on
         engine.setUsarAlturaRelativa(e.target.checked);
         updateRelativeHeightUI(engine.usarAlturaRelativa);
         onTopologyVisualChange?.();
+    });
+
+    npshaToggle?.addEventListener('change', (e) => {
+        undoManager?.record('toggle-npsha-realista');
+        engine.setUsarNpshaRealista(e.target.checked);
+    });
+
+    benchActuatorToggle?.addEventListener('change', (e) => {
+        undoManager?.record('toggle-atuador-bancada');
+        engine.setUsarAtuadorBancadaReal(e.target.checked);
     });
 
     languageToggle?.addEventListener('change', (event) => {
@@ -251,12 +284,14 @@ export function setupToolbar({ engine, onClearCanvas, onTopologyVisualChange, on
         if (dados.tipo === ENGINE_EVENTS.SIMULATION_CONFIG) {
             relativeHeightToggle.checked = dados.usarAlturaRelativa;
             updateRelativeHeightUI(dados.usarAlturaRelativa);
+            syncPhysicalModelToggles(dados);
         }
     });
 
     const unsubscribeLanguage = subscribeLanguageChanges(() => {
         updateRunButtonUI(engine.isRunning);
         updateRelativeHeightUI(engine.usarAlturaRelativa);
+        updatePhysicalModelUI();
         updateLanguageUI();
         updateSteadyStateUI(true);
     });

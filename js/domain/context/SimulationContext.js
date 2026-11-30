@@ -13,6 +13,7 @@ export function createSimulationContext(overrides = {}) {
         isRunning: false,
         fluidoOperante: null,
         usarAlturaRelativa: false,
+        usarAtuadorBancadaReal: false,
         elapsedTime: 0,
         queries,
         ...overrides,

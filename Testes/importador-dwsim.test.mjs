@@ -109,9 +109,280 @@ test('bug 1: bomba importada chega comandada a 100%, como no fluxograma do DWSIM
     assert.equal(bomba.acionamentoEfetivo, 0, 'o efetivo sobe pela rampa ao iniciar a simulação');
 });
 
-test('tanque importado é vaso fechado: no regime permanente ele passa a vazão como o tanque do DWSIM', async () => {
+test('tanque importado é atmosférico, sem perdas de bocal e com saída no fundo, como o Tank.vb dinâmico do DWSIM', async () => {
+    // Tank.vb: P_saída = 101325 + ρ·9,8·nível. Antes o tanque vinha fechado (pré-carga de 0,5 barg) e
+    // bloqueava a vazão (TANK-1: 0 L/s contra 16,7 L/s no DWSIM).
     const { workspace } = await importarTemplate(TEMPLATE_BOMBA_TANQUE);
-    assert.equal(componentePorTag(workspace, 'TANK-1').tipoTanque, 'fechado');
+    const tanque = componentePorTag(workspace, 'TANK-1');
+    assert.equal(tanque.tipoTanque, 'atmosferico');
+    assert.equal(tanque.considerarPerdasBocais, false, 'o DWSIM não tem perda de bocal');
+    assert.equal(tanque.alturaBocalSaidaM, 0, 'a coluna de líquido inteira vale na saída');
+    assert.equal('coeficienteSaida' in tanque, false, 'o coeficiente de saída fica no padrão do componente');
+});
+
+function tanqueDinamico(corpo) {
+    return `<Volume>1</Volume>${corpo}`;
+}
+
+function propriedadeDinamica(nome, valor) {
+    return `<Property><Name>${nome}</Name><PropertyType>System.Double</PropertyType><Data>${valor}</Data></Property>`;
+}
+
+// Fonte -> tanque -> válvula -> dreno, com PID opcional (corpo do PID e do medidor em XML).
+function plantaTanque({ tanque = '', valvula = '<Kv>100</Kv><OpeningPct>50</OpeningPct>', pid = '', extras = [] } = {}) {
+    return importarXml(documento([
+        grafico('F', 'MaterialStream', { saidas: [['T']] }),
+        grafico('T', 'Tank', { entradas: [['F']], saidas: [['V']] }),
+        grafico('V', 'Valve', { entradas: [['T']], saidas: [['D']] }),
+        grafico('D', 'MaterialStream', { entradas: [['V']] })
+    ], [
+        corrente('F'),
+        simulacao('T', 'DWSIM.UnitOperations.UnitOperations.Tank', tanqueDinamico(tanque)),
+        simulacao('V', 'DWSIM.UnitOperations.UnitOperations.Valve', valvula),
+        corrente('D'),
+        ...(pid ? [simulacao('PID1', 'DWSIM.UnitOperations.SpecialOps.PIDController', pid)] : []),
+        ...extras
+    ]));
+}
+
+function corpoPid({
+    sp = 1, kp = '<Kp>2</Kp>', ki = '<Ki>0.3</Ki>', reverso = true, min = 0, max = 100, offset = 0,
+    manipulado = 'V', controladoId = 'T', unidade = 'm', propriedade = 'PROP_TK_2', manual = false
+} = {}) {
+    return `${kp}${ki}<Kd>0</Kd><Active>true</Active><ManualOverride>${manual}</ManualOverride>`
+        + `<ReverseActing>${reverso}</ReverseActing><OutputMin>${min}</OutputMin><OutputMax>${max}</OutputMax>`
+        + `<Offset>${offset}</Offset><SetPoint>${sp}</SetPoint>`
+        + `<ManipulatedObjectData ID="${manipulado}" Name="${manipulado}" Property="PROP_VA_5" ObjectType="" PropertyUnitsType="none" PropertyUnits="" />`
+        + `<ControlledObjectData ID="${controladoId}" Name="${controladoId}" Property="${propriedade}" ObjectType="" PropertyUnitsType="none" PropertyUnits="${unidade}" />`;
+}
+
+test('tanque: altura padrão é 2 m (Tank.vb) e o padrão usado fica registrado; <Property> dinâmico é lido', () => {
+    const semAltura = plantaTanque();
+    assert.equal(componentePorTag(semAltura.workspace, 'T').alturaUtilMetros, 2);
+    assert.ok(semAltura.stats.defaults.some((d) => d.componente === 'T' && d.propriedade === 'altura útil' && d.valor === '2 m'));
+
+    // O DWSIM 9 grava as propriedades dinâmicas como <Property>; só <Item> não achava "Height".
+    const comAltura = plantaTanque({ tanque: `<DynamicProperties>${propriedadeDinamica('Height', 3)}${propriedadeDinamica('Liquid Level', 1.5)}</DynamicProperties>` });
+    const tanque = componentePorTag(comAltura.workspace, 'T');
+    assert.equal(tanque.alturaUtilMetros, 3);
+    approx(tanque.volumeAtual, 500, 1e-9, 'nível inicial 1,5 m de 3 m = 500 L');
+    assert.ok(!comAltura.stats.defaults.some((d) => d.propriedade === 'altura útil'));
+});
+
+test('válvula: característica segue o enum do Valve.vb (linear, igual porcentagem, rápida, definida pelo usuário, tabela)', () => {
+    const caracteristica = (tipo, expressao = '') => {
+        const { workspace, stats } = importarXml(plantaValvula('<Kv>100</Kv><OpeningPct>40</OpeningPct><FlowCoefficient>Kv</FlowCoefficient>'
+            + '<EnableOpeningKvRelationship>true</EnableOpeningKvRelationship>'
+            + `<DefinedOpeningKvRelationShipType>${tipo}</DefinedOpeningKvRelationShipType>`
+            + (expressao ? `<PercentOpeningVersusPercentKvExpression>${expressao}</PercentOpeningVersusPercentKvExpression>` : '')));
+        return { tipo: componentePorTag(workspace, 'V').tipoCaracteristica, avisos: stats.warnings.filter((w) => w.startsWith('V:')) };
+    };
+    assert.equal(caracteristica('EqualPercentage').tipo, 'equal_percentage');
+    assert.equal(caracteristica('QuickOpening').tipo, 'quick_opening');
+    assert.equal(caracteristica('Linear').tipo, 'linear');
+    for (const expressao of ['1.0*OP', 'OP', '1*OP', ' 1.0 * OP ', 'op']) {
+        const resultado = caracteristica('UserDefined', expressao);
+        assert.equal(resultado.tipo, 'linear', `expressão "${expressao}"`);
+        assert.equal(resultado.avisos.length, 0, `expressão linear "${expressao}" não gera aviso`);
+    }
+    const outraExpressao = caracteristica('UserDefined', '(OP/100)^2*100');
+    assert.equal(outraExpressao.tipo, 'linear');
+    assert.match(outraExpressao.avisos[0], /\(OP\/100\)\^2\*100.*não é linear/);
+    const tabela = caracteristica('DataTable');
+    assert.equal(tabela.tipo, 'linear');
+    assert.match(tabela.avisos[0], /tabela.*não suportada ainda/);
+    // Sem a tag, o padrão do Valve.vb é UserDefined "1.0*OP": linear e sem aviso.
+    const semTag = importarXml(plantaValvula('<Kv>100</Kv><OpeningPct>40</OpeningPct><EnableOpeningKvRelationship>true</EnableOpeningKvRelationship>'));
+    assert.equal(componentePorTag(semTag.workspace, 'V').tipoCaracteristica, 'linear');
+    assert.equal(semTag.stats.warnings.length, 0);
+});
+
+test('válvula: <Actuator Delay> vira atrasoAtuadorS (ausente = 0)', () => {
+    const comAtraso = importarXml(plantaValvula(`<Kv>100</Kv><OpeningPct>40</OpeningPct><DynamicProperties>${propriedadeDinamica('Actuator Delay', 2.5)}</DynamicProperties>`));
+    assert.equal(componentePorTag(comAtraso.workspace, 'V').atrasoAtuadorS, 2.5);
+    const semAtraso = importarXml(plantaValvula('<Kv>100</Kv><OpeningPct>40</OpeningPct>'));
+    assert.equal(componentePorTag(semAtraso.workspace, 'V').atrasoAtuadorS, 0);
+});
+
+test('padrões silenciosos viram stats.defaults: Cv da válvula, fonte, dreno e trocador', () => {
+    const { stats } = importarXml(documento([
+        grafico('F', 'MaterialStream', { saidas: [['V']] }),
+        grafico('V', 'Valve', { entradas: [['F']], saidas: [['HX']] }),
+        grafico('HX', 'HeatExchanger', { entradas: [['V']], saidas: [['D']] }),
+        grafico('D', 'MaterialStream', { entradas: [['HX']] })
+    ], [
+        simulacao('F', 'DWSIM.Thermodynamics.Streams.MaterialStream', '<Phases />'),
+        simulacao('V', 'DWSIM.UnitOperations.UnitOperations.Valve', '<OpeningPct>40</OpeningPct>'),
+        simulacao('HX', 'DWSIM.UnitOperations.UnitOperations.HeatExchanger', ''),
+        simulacao('D', 'DWSIM.Thermodynamics.Streams.MaterialStream', '<Phases />')
+    ]));
+    const padrao = (componente, propriedade) => stats.defaults.find((d) => d.componente === componente && d.propriedade === propriedade);
+    assert.equal(padrao('V', 'Cv')?.valor, '160');
+    assert.ok(padrao('F', 'pressão da fonte'));
+    assert.ok(padrao('F', 'vazão máxima da fonte'));
+    assert.ok(padrao('D', 'pressão do dreno'));
+    assert.equal(padrao('HX', 'área de troca')?.valor, '1 m²');
+    assert.equal(padrao('HX', 'UA')?.valor, '2500 W/K');
+    // Com os dados no arquivo, nenhum padrão é registrado.
+    const completo = plantaValvula('<Kv>100</Kv><OpeningPct>40</OpeningPct>');
+    assert.equal(importarXml(completo).stats.defaults.length, 0);
+});
+
+test('bomba: eficiência e NPSHr ausentes caem nos padrões 78% e 2,5 m e ficam registrados', () => {
+    const { workspace, stats } = importarXml(documento([
+        grafico('B', 'Pump')
+    ], [
+        simulacao('B', 'DWSIM.UnitOperations.UnitOperations.Pump', '<CalcMode>Delta_P</CalcMode><PressureIncrease>100000</PressureIncrease>')
+    ]));
+    approx(componentePorTag(workspace, 'B').eficienciaHidraulica, 0.78, 1e-12, 'eficiência padrão');
+    approx(componentePorTag(workspace, 'B').npshRequeridoM, 2.5, 1e-12, 'NPSHr padrão');
+    assert.ok(stats.defaults.some((d) => d.componente === 'B' && d.propriedade === 'eficiência hidráulica'));
+    assert.ok(stats.defaults.some((d) => d.componente === 'B' && d.propriedade === 'NPSH requerido'));
+});
+
+test('temperatura do XML do DWSIM é sempre kelvin, inclusive abaixo de 150', () => {
+    const trocador = (temperatura) => componentePorTag(importarXml(documento([
+        grafico('F', 'MaterialStream', { saidas: [['HX']] }),
+        grafico('HX', 'HeatExchanger', { entradas: [['F']], saidas: [['D']] }),
+        grafico('D', 'MaterialStream', { entradas: [['HX']] })
+    ], [
+        corrente('F'),
+        simulacao('HX', 'DWSIM.UnitOperations.UnitOperations.HeatExchanger', `<OutletTemperature>${temperatura}</OutletTemperature><Area>2</Area><OverallCoefficient>1000</OverallCoefficient>`),
+        corrente('D')
+    ])).workspace, 'HX').temperaturaServicoC;
+    approx(trocador(325.15), 52, 1e-9, '325,15 K');
+    approx(trocador(120), 120 - 273.15, 1e-9, '120 K não é 120 °C');
+});
+
+test('trocador: <CorrectionFactorLMTD> vira fatorF e o K dos lados não convertido gera aviso', () => {
+    const trocador = (corpo) => importarXml(documento([
+        grafico('F', 'MaterialStream', { saidas: [['HX']] }),
+        grafico('HX', 'HeatExchanger', { entradas: [['F']], saidas: [['D']] }),
+        grafico('D', 'MaterialStream', { entradas: [['HX']] })
+    ], [
+        corrente('F'),
+        simulacao('HX', 'DWSIM.UnitOperations.UnitOperations.HeatExchanger', `<Area>2</Area><OverallCoefficient>1000</OverallCoefficient>${corpo}`),
+        corrente('D')
+    ]));
+    const comFator = trocador('<CorrectionFactorLMTD>0.85</CorrectionFactorLMTD>');
+    approx(componentePorTag(comFator.workspace, 'HX').fatorF, 0.85, 1e-12, 'fatorF do arquivo');
+    assert.equal(componentePorTag(trocador('').workspace, 'HX').fatorF, 1, 'sem a tag, F = 1');
+    assert.ok(comFator.stats.warnings.some((w) => w.startsWith('HX:') && /K .*não veio do DWSIM/.test(w)));
+});
+
+test('equipamento sem equivalente no GAAP: tipo registrado em skipped e aviso de topologia simplificada ao atravessá-lo', () => {
+    const { workspace, stats } = importarXml(documento([
+        grafico('F', 'MaterialStream', { saidas: [['M']] }),
+        grafico('M', 'Mixer', { entradas: [['F']], saidas: [['V']] }),
+        grafico('V', 'Valve', { entradas: [['M']], saidas: [['D']] }),
+        grafico('D', 'MaterialStream', { entradas: [['V']] }),
+        grafico('E', 'EnergyStream'),
+        grafico('L', 'LevelGauge')
+    ], [
+        corrente('F'),
+        simulacao('V', 'DWSIM.UnitOperations.UnitOperations.Valve', '<Kv>100</Kv><OpeningPct>50</OpeningPct>'),
+        corrente('D')
+    ]));
+    assert.equal(stats.skipped, 1, 'só o Mixer conta; corrente de energia e medidor de nível têm tratamento próprio');
+    assert.deepEqual([...stats.skippedTypes], ['Mixer']);
+    const aviso = stats.warnings.find((w) => w.startsWith('M (Mixer)'));
+    assert.ok(aviso, 'aviso nomeia o equipamento');
+    assert.match(aviso, /topologia foi simplificada/);
+    // O caminho atravessa o Mixer: a fonte fica ligada à válvula, como se ele fosse um cano.
+    assert.equal(workspace.connections.length, 2);
+});
+
+test('PID: setpoint é convertido pela unidade da propriedade controlada (m -> altura útil, m³ -> capacidade, % direto)', () => {
+    const altura = { tanque: `<DynamicProperties>${propriedadeDinamica('Height', 2)}</DynamicProperties>` };
+    const setpoint = (opcoes) => {
+        const planta = plantaTanque({ ...altura, pid: corpoPid(opcoes) });
+        return { tanque: componentePorTag(planta.workspace, 'T'), avisos: planta.stats.warnings };
+    };
+    // Setpoint de 1 m numa altura útil de 2 m: 50%. A heurística antiga (sp <= 2,4 -> sp/2,4) daria 41,7%.
+    assert.equal(setpoint({ sp: 1, unidade: 'm' }).tanque.setpoint, 50);
+    // Tanque de 1 m³ e setpoint de 0,25 m³: 25% da capacidade.
+    assert.equal(setpoint({ sp: 0.25, unidade: 'm3' }).tanque.setpoint, 25);
+    assert.equal(setpoint({ sp: 0.25, unidade: 'm³' }).tanque.setpoint, 25);
+    assert.equal(setpoint({ sp: 70, unidade: '%' }).tanque.setpoint, 70);
+    assert.equal(setpoint({ sp: 0.4, unidade: 'fraction' }).tanque.setpoint, 40);
+    assert.equal(setpoint({ sp: 150, unidade: 'cm' }).tanque.setpoint, 75);
+
+    const semUnidade = setpoint({ sp: 1, unidade: '' });
+    assert.equal(semUnidade.tanque.setpoint, 50, 'sem unidade reconhecível, vale a heurística (1 / 2 m)');
+    assert.ok(semUnidade.avisos.some((w) => /unidade.*não foi reconhecida/.test(w)));
+    const fora = setpoint({ sp: 5, unidade: 'm' });
+    assert.equal(fora.tanque.setpoint, 99, 'acima da altura: limitado a 99%');
+    assert.ok(fora.avisos.some((w) => /fora de 1 a 99%/.test(w)));
+});
+
+test('PID: com medidor de nível, a unidade é a da propriedade monitorada (Liquid Level em m), não o PropertyUnits do PID', async () => {
+    // Template: SP 1,2 e PropertyUnits "m3", mas o medidor LG-1 mede Liquid Level (altura 2,4 m): 50%.
+    const { workspace } = await importarTemplate(TEMPLATE_BOMBA_TANQUE);
+    const tanque = componentePorTag(workspace, 'TANK-1');
+    assert.equal(tanque.setpointAtivo, true);
+    assert.equal(tanque.setpoint, 50);
+    assert.equal(tanque.alturaUtilMetros, 2.4, 'Height dinâmico lido do <Property>');
+});
+
+test('PID: avisos de objeto manipulado, sentido de ação, limites, offset, ganhos padrão e atuadores', () => {
+    const avisos = (opcoes, planta = {}) => plantaTanque({ pid: corpoPid(opcoes), ...planta }).stats.warnings.filter((w) => w.startsWith('T:'));
+
+    // Configuração coerente (válvula de saída, ReverseActing = true, limites 0-100): sem aviso.
+    assert.deepEqual(avisos({}), []);
+
+    const naoValvula = avisos({ manipulado: 'OUTRA' });
+    assert.ok(naoValvula.some((w) => /objeto manipulado.*"OUTRA".*não é uma válvula de entrada\/saída deste tanque/.test(w)));
+    assert.ok(avisos({ reverso: false }).some((w) => /ReverseActing=false com válvula de saída/.test(w)));
+    assert.ok(avisos({ min: 10, max: 80 }).some((w) => /limites de saída do PID \(10 a 80\)/.test(w)));
+    assert.ok(avisos({ offset: 5 }).some((w) => /Offset do PID \(5\)/.test(w)));
+    assert.ok(avisos({ manual: true }).some((w) => /modo manual/.test(w)));
+    assert.ok(avisos({ kp: '', ki: '' }).some((w) => /Kp ausente.*kp = 4/.test(w)));
+    assert.ok(avisos({ kp: '', ki: '' }).some((w) => /Ki ausente.*ki = 0.6/.test(w)));
+
+    // Ganhos do arquivo são usados e não geram aviso (mesmo que coincidam com os padrões do GAAP).
+    const { workspace, stats } = plantaTanque({ pid: corpoPid({ kp: '<Kp>4</Kp>', ki: '<Ki>0.6</Ki>' }) });
+    assert.equal(componentePorTag(workspace, 'T').kp, 4);
+    assert.equal(stats.warnings.length, 0);
+
+    // Duas válvulas nas pernas do tanque: o GAAP atua nas duas, o PID do DWSIM só numa.
+    const duasValvulas = importarXml(documento([
+        grafico('F', 'MaterialStream', { saidas: [['VE']] }),
+        grafico('VE', 'Valve', { entradas: [['F']], saidas: [['T']] }),
+        grafico('T', 'Tank', { entradas: [['VE']], saidas: [['V']] }),
+        grafico('V', 'Valve', { entradas: [['T']], saidas: [['D']] }),
+        grafico('D', 'MaterialStream', { entradas: [['V']] })
+    ], [
+        corrente('F'),
+        simulacao('VE', 'DWSIM.UnitOperations.UnitOperations.Valve', '<Kv>100</Kv><OpeningPct>50</OpeningPct>'),
+        simulacao('T', 'DWSIM.UnitOperations.UnitOperations.Tank', tanqueDinamico('')),
+        simulacao('V', 'DWSIM.UnitOperations.UnitOperations.Valve', '<Kv>100</Kv><OpeningPct>50</OpeningPct>'),
+        corrente('D'),
+        simulacao('PID1', 'DWSIM.UnitOperations.SpecialOps.PIDController', corpoPid({}))
+    ]));
+    assert.ok(duasValvulas.stats.warnings.some((w) => /atua em mais de um atuador \(VE, V\).*manipula só "V"/.test(w)));
+});
+
+test('bomba: curva tabelada que o ajuste parabólico não reproduz gera aviso de erro RMS; a parabólica não', () => {
+    const pontos = [0, 0.01, 0.02, 0.03, 0.04];
+    const planta = (head) => importarXml(documento([
+        grafico('F', 'MaterialStream', { saidas: [['B']] }),
+        grafico('B', 'Pump', { entradas: [['F']], saidas: [['D']] }),
+        grafico('D', 'MaterialStream', { entradas: [['B']] })
+    ], [
+        corrente('F'),
+        simulacao('B', 'DWSIM.UnitOperations.UnitOperations.Pump',
+            '<CalcMode>Curves</CalcMode><PumpCurveSet><CurveHead>'
+            + `<X>${pontos.map((q) => `<Item>${q}</Item>`).join('')}</X><Y>${head.map((y) => `<Item>${y}</Item>`).join('')}</Y>`
+            + '<Enabled>true</Enabled><yunit>m</yunit><xunit>m3/s</xunit></CurveHead></PumpCurveSet>'),
+        corrente('D')
+    ]));
+    const parabola = planta(pontos.map((q) => 40 * (1 - (q / 0.04) ** 2)));
+    assert.equal(parabola.stats.warnings.filter((w) => w.startsWith('B:')).length, 0);
+    // Curva plana e queda brusca no fim (típica de fabricante): longe de H0·(1 − (Q/Qmax)²).
+    const plana = planta([40, 39, 38, 36, 0]);
+    const aviso = plana.stats.warnings.find((w) => w.startsWith('B:'));
+    assert.ok(aviso, 'aviso de curva tabelada');
+    assert.match(aviso, /curva de carga tabelada desvia do modelo parabólico.*erro RMS de \d+\.\d%/);
 });
 
 test('bomba em modo Curves: parâmetros vêm do ajuste das curvas, não do ponto de operação', async () => {
@@ -164,11 +435,12 @@ test('bug 4: Kv e Cv seguem <FlowCoefficient> como no Valve.vb do DWSIM', async 
         + '<FlowCoefficient>Kv</FlowCoefficient><DefinedOpeningKvRelationShipType>EqualPercentage</DefinedOpeningKvRelationShipType>'
         + '<CharacteristicParameter>50</CharacteristicParameter><EnableOpeningKvRelationship>true</EnableOpeningKvRelationship>'));
     const v1 = componentePorTag(emKv.workspace, 'V');
-    approx(v1.cv, 190.3 / 0.8649786130809, 1e-9, 'Kv convertido para Cv');
+    approx(v1.cv, 190.3 * 1.16, 1e-9, 'Kv convertido para Cv com o fator do Valve.vb (Cv = 1,16·Kv)');
     assert.equal(v1.unidadeCoeficienteVazao, 'kv', 'arquivo em Kv: o painel mostra Kv');
     assert.equal(valvula.unidadeCoeficienteVazao, 'cv', 'arquivo em Cv: o painel mostra Cv');
     const restaurada = Object.assign(new ValvulaLogica('V', 'V', 0, 0), { cv: v1.cv, unidadeCoeficienteVazao: v1.unidadeCoeficienteVazao });
-    approx(restaurada.getCoeficienteVazaoNaUnidade(), 190.3, 1e-9, 'o painel mostra o mesmo Kv do arquivo');
+    // O componente converte Cv -> Kv com 0,865 (não com 1/1,16 do DWSIM): o painel difere 0,34% do Kv do arquivo.
+    approx(restaurada.getCoeficienteVazaoNaUnidade(), 190.3, 190.3 * 0.004, 'o painel mostra o Kv do arquivo (±0,4%)');
     assert.equal(v1.tipoCaracteristica, 'equal_percentage');
     assert.equal(v1.rangeabilidade, 50, 'rangeabilidade = CharacteristicParameter do DWSIM');
 
@@ -481,4 +753,21 @@ test('curva exportada para o DWSIM tem pontos suficientes para a interpolacao de
         erroMaximo = Math.max(erroMaximo, Math.abs(interpolarComoDwsim(X, Y, vazaoM3s) - exata) / exata);
     }
     assert.ok(erroMaximo < 1e-3, `Erro da carga interpolada pelo DWSIM: ${(erroMaximo * 100).toFixed(3)}%`);
+});
+
+test('controller: o relatório da importação lista tipos ignorados, avisos e padrões, com limite de linhas', async () => {
+    const { formatImportReport } = await import('../js/presentation/controllers/DwsimImportController.js');
+    const stats = {
+        skippedTypes: new Set(['Mixer']),
+        warnings: Array.from({ length: 10 }, (_, i) => `T: aviso ${i}`),
+        defaults: [{ componente: 'V', propriedade: 'Cv', valor: '160' }]
+    };
+    const texto = formatImportReport(stats, 'pt');
+    assert.match(texto, /Tipos DWSIM sem equivalente: Mixer/);
+    assert.match(texto, /Avisos da importação:/);
+    assert.match(texto, /aviso 0/);
+    assert.doesNotMatch(texto, /aviso 9/, 'só as primeiras linhas vão para o alerta');
+    assert.match(texto, /e mais 2/);
+    assert.match(texto, /V: Cv = 160/);
+    assert.equal(formatImportReport({ skippedTypes: new Set(), warnings: [], defaults: [] }, 'pt'), '');
 });

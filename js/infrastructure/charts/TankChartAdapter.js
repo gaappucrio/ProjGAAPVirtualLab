@@ -1,4 +1,4 @@
-import { getUnitSymbol, toDisplayValue } from '../../presentation/units/DisplayUnits.js';
+import { formatUnitValue, getUnitSymbol } from '../../presentation/units/DisplayUnits.js';
 import { t } from '../../presentation/i18n/LanguageManager.js';
 import { getFluidVisualStyle } from '../rendering/FluidVisualStyle.js';
 
@@ -13,7 +13,7 @@ function getGridColors() {
 }
 
 function volumeTickLabel(value) {
-    return toDisplayValue('volume', value).toFixed(1);
+    return formatUnitValue('volume', value);
 }
 
 function hexToRgba(hexColor, alpha = 0.2) {
@@ -81,7 +81,7 @@ export function createEmptyMonitorChart(ctx) {
                     padding: 10,
                     callbacks: {
                         title: (context) => `${t('chart.time')}: ${context[0].label}s`,
-                        label: (context) => `${t('chart.volume')}: ${toDisplayValue('volume', context.parsed.y).toFixed(1)} ${getUnitSymbol('volume')}`
+                        label: (context) => `${t('chart.volume')}: ${formatUnitValue('volume', context.parsed.y)} ${getUnitSymbol('volume')}`
                     }
                 }
             },
@@ -139,7 +139,7 @@ export function createTankVolumeChart(ctx, component, series) {
                     padding: 10,
                     callbacks: {
                         title: (context) => `${t('chart.time')}: ${context[0].label}s`,
-                        label: (context) => `${t('chart.volume')}: ${toDisplayValue('volume', context.parsed.y).toFixed(1)} ${getUnitSymbol('volume')}`
+                        label: (context) => `${t('chart.volume')}: ${formatUnitValue('volume', context.parsed.y)} ${getUnitSymbol('volume')}`
                     }
                 }
             },
@@ -172,7 +172,7 @@ export function refreshEmptyMonitorChartPresentation(chart) {
     chart.options.scales.x.title.text = `${t('chart.time')} (s)`;
     chart.options.scales.y.title.text = `${t('chart.volume')} (${getUnitSymbol('volume')})`;
     chart.options.plugins.tooltip.callbacks.label = (context) =>
-        `${t('chart.volume')}: ${toDisplayValue('volume', context.parsed.y).toFixed(1)} ${getUnitSymbol('volume')}`;
+        `${t('chart.volume')}: ${formatUnitValue('volume', context.parsed.y)} ${getUnitSymbol('volume')}`;
     chart.options.scales.y.ticks.callback = (value) => volumeTickLabel(value);
     chart.options.scales.x.ticks.color = getGridColors().tick;
     chart.options.scales.x.grid.color = getGridColors().grid;
@@ -192,7 +192,7 @@ export function refreshTankVolumeChart(chart, component, series, { update = true
     chart.options.scales.x.title.text = `${t('chart.time')} (s)`;
     chart.options.scales.y.title.text = `${t('chart.volume')} (${getUnitSymbol('volume')})`;
     chart.options.plugins.tooltip.callbacks.label = (context) =>
-        `${t('chart.volume')}: ${toDisplayValue('volume', context.parsed.y).toFixed(1)} ${getUnitSymbol('volume')}`;
+        `${t('chart.volume')}: ${formatUnitValue('volume', context.parsed.y)} ${getUnitSymbol('volume')}`;
     chart.options.scales.y.ticks.callback = (value) => volumeTickLabel(value);
     chart.options.scales.x.ticks.color = getGridColors().tick;
     chart.options.scales.x.grid.color = getGridColors().grid;

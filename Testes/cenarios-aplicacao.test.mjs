@@ -1964,17 +1964,17 @@ test('fonte e dreno aceitam pressão manométrica negativa (vácuo) até o zero 
     }
 });
 
-test('unidades de pressão: sem sufixo = manométrica (padrão), "abs" = absoluta; ΔP e pressões absolutas na base não levam Patm', async () => {
+test('unidades de pressão: "(g)" = manométrica (padrão), "abs" = absoluta; ΔP e pressões absolutas na base não levam Patm', async () => {
     const du = await import('../js/presentation/units/DisplayUnits.js');
     const anterior = du.getUnitPreferences().pressure;
     try {
         assert.equal(anterior, 'kpa', 'padrão = kPa manométrica (1,5 bar na planta = 150 kPa)');
         const casos = [
-            ['kpa', 'kPa', 'kPa', 'kPa abs', 0, 0],
+            ['kpa', 'kPa (g)', 'kPa', 'kPa abs', 0, 0],
             ['kpaabs', 'kPa abs', 'kPa', 'kPa abs', 0, 101.325],
-            ['bar', 'bar', 'bar', 'bar abs', 2, 2],
+            ['bar', 'bar (g)', 'bar', 'bar abs', 2, 2],
             ['barabs', 'bar abs', 'bar', 'bar abs', 2, 3.01325],
-            ['psi', 'psi', 'psi', 'psi abs', 1, 14.5037738],
+            ['psi', 'psi (g)', 'psi', 'psi abs', 1, 14.5037738],
             ['psiabs', 'psi abs', 'psi', 'psi abs', 0, 14.6959488]
         ];
         for (const [id, simbolo, simboloPlano, simboloAbsBase, baseBar, esperado] of casos) {
@@ -2248,4 +2248,215 @@ test('bomba com a sucção no piso da pressão de vapor não alterna a condiçã
     }
     assert.ok(trocas <= 1, `a condição da sucção não pode oscilar (trocas: ${trocas})`);
     assert.ok(Math.max(...margens) - Math.min(...margens) < 0.2, 'a folga de NPSH não salta entre passos');
+});
+
+test('modelo físico: toggles de NPSHa e atuador vão ao arquivo e ao snapshot do undo, e arquivo antigo abre desligado', async () => {
+    const { createWorkspaceSnapshot } = await import('../js/presentation/controllers/UndoController.js');
+    const engine = createEngine();
+    assert.equal(engine.usarNpshaRealista, false, 'padrão do DWSIM: NPSHa estático');
+    assert.equal(engine.usarAtuadorBancadaReal, false, 'padrão do DWSIM: atuador sem rampa');
+    assert.equal(engine.hydraulicContext.usarNpshaRealista, false);
+    assert.equal(engine.hydraulicContext.usarAtuadorBancadaReal, false);
+
+    const eventos = [];
+    engine.subscribe((dados) => { if (dados.tipo === 'config_simulacao') eventos.push(dados); });
+    engine.setUsarNpshaRealista(true);
+    engine.setUsarAtuadorBancadaReal(true);
+    assert.equal(engine.hydraulicContext.usarNpshaRealista, true);
+    assert.equal(engine.hydraulicContext.usarAtuadorBancadaReal, true);
+    assert.deepEqual(
+        [eventos.at(-1).usarNpshaRealista, eventos.at(-1).usarAtuadorBancadaReal],
+        [true, true],
+        'o evento de config carrega os dois toggles para a UI'
+    );
+
+    const fonte = new FonteLogica('F-mf', 'F-mf', 0, 0);
+    const dreno = new DrenoLogico('D-mf', 'D-mf', 160, 0);
+    fonte.conectarSaida(dreno);
+    engine.add(fonte);
+    engine.add(dreno);
+    engine.addConnection(new ConnectionModel({ sourceId: fonte.id, targetId: dreno.id }));
+
+    assert.deepEqual(
+        { ...createWorkspaceSnapshot(engine).config },
+        { usarAlturaRelativa: false, usarNpshaRealista: true, usarAtuadorBancadaReal: true },
+        'snapshot do undo guarda os toggles'
+    );
+
+    const documento = createFlowchartDocument(engine);
+    assert.equal(documento.workspace.config.usarNpshaRealista, true);
+    assert.equal(documento.workspace.config.usarAtuadorBancadaReal, true);
+
+    const restaurado = createEngine();
+    assert.equal(restoreFlowchartDocument(restaurado, documento).restored, true);
+    assert.equal(restaurado.usarNpshaRealista, true, 'NPSHa realista sobrevive a salvar/abrir');
+    assert.equal(restaurado.usarAtuadorBancadaReal, true, 'atuador de bancada sobrevive a salvar/abrir');
+
+    const antigo = JSON.parse(JSON.stringify(documento));
+    delete antigo.workspace.config.usarNpshaRealista;
+    delete antigo.workspace.config.usarAtuadorBancadaReal;
+    restoreFlowchartDocument(restaurado, antigo);
+    assert.equal(restaurado.usarNpshaRealista, false, 'arquivo sem a chave abre desligado');
+    assert.equal(restaurado.usarAtuadorBancadaReal, false, 'arquivo sem a chave abre desligado');
+});
+
+test('engine.start é idempotente: chamada dupla não agenda dois laços de animação', () => {
+    const anterior = globalThis.requestAnimationFrame;
+    const agendados = [];
+    globalThis.requestAnimationFrame = (callback) => { agendados.push(callback); return agendados.length; };
+    try {
+        const engine = new SistemaSimulacao();
+        engine.start();
+        engine.start();
+        assert.equal(agendados.length, 1, 'um único rAF pendente');
+        assert.equal(engine.isRunning, true);
+
+        // Quadro dispara: o laço continua com um único rAF novo.
+        agendados.shift()(performance.now() + 16);
+        assert.equal(agendados.length, 1);
+        engine.start();
+        assert.equal(agendados.length, 1, 'start com o laço ativo não duplica');
+
+        // Pausa: o próximo quadro encerra o laço; religar depois agenda de novo.
+        engine.stop();
+        agendados.shift()(performance.now() + 32);
+        assert.equal(agendados.length, 0, 'laço encerrado ao pausar');
+        engine.start();
+        assert.equal(agendados.length, 1, 'religar após encerrar o laço agenda um novo');
+    } finally {
+        globalThis.requestAnimationFrame = anterior;
+    }
+});
+
+test('atuador padrão (DWSIM): válvula abre na hora e a bomba muda de rotação na hora; rampa só com o toggle ligado', () => {
+    const engine = createEngine();
+    const valvula = new ValvulaLogica('V-at', 'V-at', 0, 0);
+    const bomba = new BombaLogica('P-at', 'P-at', 80, 0);
+    engine.add(valvula);
+    engine.add(bomba);
+    valvula.aberturaEfetiva = 0;
+    valvula.grauAbertura = 0;
+    bomba.acionamentoEfetivo = 0;
+    bomba.grauAcionamento = 0;
+
+    valvula.setAbertura(100);
+    bomba.setAcionamento(100);
+    assert.equal(valvula.aberturaEfetiva, 100, 'padrão: abertura instantânea ao comandar');
+    assert.equal(bomba.acionamentoEfetivo, 100, 'padrão: rotação imediata');
+    valvula.setAbertura(30);
+    valvula.atualizarDinamica(0.1);
+    assert.equal(valvula.aberturaEfetiva, 30, 'padrão: sem rampa mesmo com tempo de curso configurado');
+
+    engine.setUsarAtuadorBancadaReal(true);
+    valvula.aberturaEfetiva = 0;
+    valvula.setAbertura(100);
+    assert.equal(valvula.aberturaEfetiva, 0, 'bancada: o comando não move a abertura efetiva de imediato');
+    valvula.atualizarDinamica(1);
+    assert.ok(valvula.aberturaEfetiva > 0 && valvula.aberturaEfetiva < 100, 'bancada: rampa pelo tempo de curso');
+    approx(valvula.aberturaEfetiva, 100 / valvula.tempoCursoSegundos, 1e-9, 'bancada: velocidade = 100%/tempo de curso');
+
+    bomba.setAcionamento(0);
+    bomba.atualizarDinamica(0.1);
+    assert.ok(bomba.acionamentoEfetivo > 0 && bomba.acionamentoEfetivo < 100, 'bancada: rampa de rotação da bomba');
+
+    // Ao desligar o modelo de bancada, o estado efetivo vai direto ao comando atual.
+    engine.setUsarAtuadorBancadaReal(false);
+    assert.equal(valvula.aberturaEfetiva, 100, 'desligar o toggle leva a válvula ao comando');
+    assert.equal(bomba.acionamentoEfetivo, 0, 'desligar o toggle leva a bomba ao comando');
+});
+
+test('atuador padrão (DWSIM): atraso do atuador é tempo morto, não rampa', () => {
+    const engine = createEngine();
+    const valvula = new ValvulaLogica('V-delay', 'V-delay', 0, 0);
+    engine.add(valvula);
+    valvula.setAtrasoAtuador(2);
+    assert.equal(valvula.atrasoAtuadorS, 2);
+    valvula.aberturaEfetiva = 0;
+    valvula.grauAbertura = 0;
+
+    valvula.setAbertura(100);
+    assert.equal(valvula.aberturaEfetiva, 0, 'comando ainda não aplicado');
+    for (let i = 0; i < 19; i += 1) valvula.atualizarDinamica(0.1);
+    assert.equal(valvula.aberturaEfetiva, 0, 'antes de 2 s nada se move');
+    valvula.atualizarDinamica(0.1);
+    assert.equal(valvula.aberturaEfetiva, 100, 'aos 2 s o comando entra de uma vez (sem rampa)');
+
+    // Comandos sucessivos: vale o último cujo instante já passou.
+    valvula.setAbertura(40);
+    valvula.atualizarDinamica(1);
+    valvula.setAbertura(70);
+    valvula.atualizarDinamica(1);
+    assert.equal(valvula.aberturaEfetiva, 40, 'aos 2 s do primeiro comando entra 40, o segundo ainda espera');
+    valvula.atualizarDinamica(1);
+    assert.equal(valvula.aberturaEfetiva, 70, 'aos 2 s do segundo comando entra 70');
+
+    // Com a simulação pausada, o ajuste é imediato.
+    engine.isRunning = false;
+    valvula.setAbertura(10);
+    assert.equal(valvula.aberturaEfetiva, 10, 'pausada: o ajuste é imediato');
+    engine.isRunning = true;
+
+    // Atraso 0 volta a abertura instantânea.
+    valvula.setAtrasoAtuador(0);
+    valvula.setAbertura(55);
+    assert.equal(valvula.aberturaEfetiva, 55);
+
+    // O atraso vai no arquivo.
+    valvula.setAtrasoAtuador(3.5);
+    const documento = createFlowchartDocument(engine);
+    const restaurado = createEngine();
+    restoreFlowchartDocument(restaurado, documento);
+    assert.equal(restaurado.componentes.find((c) => c.id === 'V-delay').atrasoAtuadorS, 3.5);
+});
+
+test('trocador: fator F e K da corrente 2 vão ao arquivo; arquivo antigo mantém o K nas duas correntes', async () => {
+    const { createComponentClipboardSnapshot } = await import('../js/presentation/controllers/ClipboardController.js');
+    const original = new TrocadorCalorLogico('HX-s', 'HX-s', 0, 0);
+    original.perdaLocalK = 2;
+    original.setPerdaLocal2(4);
+    original.setFatorF(0.8);
+    const copia = applyComponentClipboardSnapshot(createComponentClipboardSnapshot(original), new TrocadorCalorLogico('HX-c', 'HX-c', 0, 0));
+    assert.equal(copia.perdaLocal2K, 4);
+    assert.equal(copia.fatorF, 0.8);
+
+    const antigo = applyComponentClipboardSnapshot(
+        { type: 'heat_exchanger', tag: 'HX-old', properties: { perdaLocalK: 3 } },
+        new TrocadorCalorLogico('HX-old', 'HX-old', 0, 0)
+    );
+    assert.equal(antigo.perdaLocal2K, 3, 'arquivo antigo: K único valia para as duas correntes');
+    assert.equal(antigo.fatorF, 1, 'arquivo antigo: F = 1');
+});
+
+test('restaurar "teste planta.json" salvo após N ticks não faz a válvula do PI de nível saltar (V-05)', () => {
+    const raw = fs.readFileSync(path.join(PLANTAS_TESTE_DIR, 'teste planta.json'), 'utf8');
+    const dt = 1 / 60;
+    const original = createEngine();
+    assert.equal(restoreFlowchartDocument(original, raw).restored, true);
+    for (let i = 0; i < 100; i += 1) original.tickPipeline.advance(dt);
+
+    const valvulaDe = (engine) => engine.componentes.find((c) => c.tag === 'V-05');
+    const aberturaAntes = valvulaDe(original).grauAbertura;
+    const tanqueControlado = original.componentes.find((c) => c instanceof TanqueLogico && c.setpointAtivo);
+    assert.ok(tanqueControlado, 'a planta tem um tanque com PI de nível ativo');
+    assert.notDeepEqual(tanqueControlado.getEstadoControleNivel(), { integral: 0, lastError: 0, derivative: 0, resting: false },
+        'após 100 ticks o PI tem estado acumulado');
+
+    // Mesma função de serialização do app (salvar -> texto JSON -> abrir).
+    const salvo = JSON.stringify(createFlowchartDocument(original));
+    const restaurado = createEngine();
+    assert.equal(restoreFlowchartDocument(restaurado, salvo).restored, true);
+    restaurado.tickPipeline.advance(dt);
+    const salto = Math.abs(valvulaDe(restaurado).grauAbertura - aberturaAntes);
+    assert.ok(salto < 0.5, `V-05 saltou ${salto.toFixed(3)} pp ao restaurar (antes ${aberturaAntes.toFixed(3)} %)`);
+
+    // Controle: arquivo sem o estado do PI (formato anterior) abre zerado, e aí o salto de u = kp·e reaparece.
+    const semEstado = JSON.parse(salvo);
+    semEstado.workspace.components.forEach((c) => { delete c.snapshot.estadoControleNivel; });
+    const zerado = createEngine();
+    assert.equal(restoreFlowchartDocument(zerado, semEstado).restored, true);
+    const tanqueZerado = zerado.componentes.find((c) => c instanceof TanqueLogico && c.setpointAtivo);
+    assert.deepEqual(tanqueZerado.getEstadoControleNivel(), { integral: 0, lastError: 0, derivative: 0, resting: false });
+    zerado.tickPipeline.advance(dt);
+    assert.ok(Math.abs(valvulaDe(zerado).grauAbertura - aberturaAntes) > 0.5,
+        'sem o campo o comportamento antigo (salto) é mantido; o teste acima só passa por causa do estado gravado');
 });

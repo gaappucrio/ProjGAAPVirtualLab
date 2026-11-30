@@ -224,6 +224,24 @@ function calculateDensityAtTemp(fluido, T) {
     return totalFraction > 0 ? (densitySum / totalFraction) : DEFAULT_FLUID_DENSITY;
 }
 
+// Viscosidade da água: ln(μ/μ25) é um polinômio de grau 5 em x = 1000/T − 1000/298,15 (T em K), ajustado por
+// mínimos quadrados aos valores IAPWS (0 a 250 °C, a 1 atm ou saturação): erro ≤ 0,1% em todo o intervalo
+// (a forma de Vogel antiga errava −2,2% a 0 °C e −1,2% a 100 °C). A viscosidade de referência do fluido ancora
+// o valor (ver o chamador). Fora de −20 a 350 °C o valor fica no do limite (o polinômio não extrapola).
+const WATER_VISCOSITY_POLY = Object.freeze([
+    2.0246319134662, 0.6632848284647, 0.4410410146030, 0.2892391785458, 0.0821731222820
+]);
+const WATER_VISCOSITY_MIN_K = 253.15;
+const WATER_VISCOSITY_MAX_K = 623.15;
+
+function waterViscosityLogShape(Tk) {
+    const T = Math.min(WATER_VISCOSITY_MAX_K, Math.max(WATER_VISCOSITY_MIN_K, Tk));
+    const x = (1000 / T) - (1000 / 298.15);
+    let sum = 0;
+    for (let i = WATER_VISCOSITY_POLY.length - 1; i >= 0; i -= 1) sum = (sum + WATER_VISCOSITY_POLY[i]) * x;
+    return sum;
+}
+
 function calculateViscosityAtTemp(fluido, T) {
     const composition = fluido.composicao || { [fluido.nome || DEFAULT_FLUID_NAME]: 1 };
     let logViscSum = 0;
@@ -241,12 +259,9 @@ function calculateViscosityAtTemp(fluido, T) {
 
         let compVisc = refVisc;
         switch (family) {
-            case FLUID_FAMILY.WATER: {
-                const expRef = 247.8 / Math.max(10, refTk - 140);
-                const expT = 247.8 / Math.max(10, Tk - 140);
-                compVisc = refVisc * Math.pow(10, expT - expRef);
+            case FLUID_FAMILY.WATER:
+                compVisc = refVisc * Math.exp(waterViscosityLogShape(Tk) - waterViscosityLogShape(refTk));
                 break;
-            }
             case FLUID_FAMILY.OIL:
                 compVisc = refVisc * Math.exp(3645.4 * ((1 / Tk) - (1 / refTk)));
                 break;

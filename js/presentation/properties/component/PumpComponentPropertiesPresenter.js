@@ -22,6 +22,8 @@ import {
     validateInputWithFeedback
 } from '../PropertyPresenterShared.js';
 import { translateLiteral } from '../../i18n/LanguageManager.js';
+import { displayPercent, formatMeasuredValue, formatPumpPowerKw, parsePercentInput } from '../PropertyValueFormatters.js';
+import { VALIDATION_LIMITS } from '../../validation/ValidationLimits.js';
 
 function getThemeAwareAlertColors(isDark, severity) {
     if (severity === 'error') {
@@ -174,7 +176,7 @@ export const PUMP_PROPERTIES_PRESENTER = {
         const engine = getPresentationEngine();
         const bloqueadaPorSetpoint = engine.isBombaBloqueadaPorSetpoint?.(comp) === true;
         const bloqueioAttr = bloqueadaPorSetpoint ? 'disabled' : '';
-        const acionamentoExibido = Math.round(bloqueadaPorSetpoint
+        const acionamentoExibido = displayPercent(bloqueadaPorSetpoint
             ? (comp.getAcionamentoAlvo?.() ?? 100)
             : comp.grauAcionamento);
         const npshRequeridoAtualM = comp.npshRequeridoAtualM ?? comp.npshRequeridoM;
@@ -188,15 +190,15 @@ export const PUMP_PROPERTIES_PRESENTER = {
             <div class="prop-group">
                 <label ${hintAttr(TOOLTIP.pumpDrive)}>Acionamento do motor
                     <span style="display:flex; align-items:center; gap:2px;">
-                        <input type="number" id="val-acionamento" class="val-display-input" ${hintAttr(TOOLTIP.pumpDrive)} value="${acionamentoExibido}" ${bloqueioAttr}> %
+                        <input type="number" id="val-acionamento" class="val-display-input" ${hintAttr(TOOLTIP.pumpDrive)} value="${acionamentoExibido}" step="0.1" min="0" max="100" ${bloqueioAttr}> %
                     </span>
                 </label>
-                <input type="range" id="input-acionamento" min="0" max="100" value="${acionamentoExibido}" ${hintAttr(TOOLTIP.pumpDrive)} ${bloqueioAttr}>
+                <input type="range" id="input-acionamento" min="0" max="100" step="0.1" value="${acionamentoExibido}" ${hintAttr(TOOLTIP.pumpDrive)} ${bloqueioAttr}>
                 ${bloqueadaPorSetpoint ? '<p style="margin:6px 0 0; font-size:11px; color:#c0392b;">Bomba fixa em 100% durante o set point; o PI ajusta apenas válvulas.</p>' : ''}
             </div>
             <div class="prop-group" id="grp-vazmax-bomba" style="display:${dpFixo ? 'none' : 'block'};">
                 ${makeUnitLabel('Vazão nominal máx.', 'flow', TOOLTIP.pumpFlow)}
-                <input type="number" id="input-vazmax" ${hintAttr(TOOLTIP.pumpFlow)} value="${displayEditableUnitValue('flow', comp.vazaoNominal, 3)}" step="${displayStep('flow', 0.5)}" min="${displayBound('flow', 5)}" max="${displayBound('flow', 500)}">
+                <input type="number" id="input-vazmax" ${hintAttr(TOOLTIP.pumpFlow)} value="${displayEditableUnitValue('flow', comp.vazaoNominal, 3)}" step="${displayStep('flow', 0.5)}" min="${displayBound('flow', VALIDATION_LIMITS.pumpNominalFlowLps.min)}" max="${displayBound('flow', VALIDATION_LIMITS.pumpNominalFlowLps.max)}">
             </div>
             <div class="prop-group">
                 <span id="rot-carga-curva-bomba" style="display:${dpFixo ? 'none' : 'inline'};">${makeUnitLabel('Carga máxima da curva', 'pressureDiff', TOOLTIP.pumpPressure)}</span>
@@ -210,6 +212,14 @@ export const PUMP_PROPERTIES_PRESENTER = {
             <div class="prop-group">
                 ${makeUnitLabel('Aumento de pressão atual', 'pressureDiff', TOOLTIP.pumpPressureIncrease)}
                 <input type="text" id="disp-carga-bomba" ${hintAttr(TOOLTIP.pumpPressureIncrease)} value="${displayUnitValue('pressureDiff', comp.cargaGeradaBar, 2)}" disabled>
+            </div>
+            <div class="prop-group">
+                ${makeLabel('Potência hidráulica (kW)', TOOLTIP.pumpHydraulicPower)}
+                <input type="text" id="disp-potencia-hidraulica-bomba" ${hintAttr(TOOLTIP.pumpHydraulicPower)} value="${formatPumpPowerKw(comp.getPotenciaHidraulicaKw?.())}" disabled>
+            </div>
+            <div class="prop-group">
+                ${makeLabel('Potência no eixo (kW)', TOOLTIP.pumpShaftPower)}
+                <input type="text" id="disp-potencia-eixo-bomba" ${hintAttr(TOOLTIP.pumpShaftPower)} value="${formatPumpPowerKw(comp.getPotenciaEixoKw?.())}" disabled>
             </div>
             <div class="prop-group">
                 ${makeUnitLabel('Pressão na Entrada', 'pressure', TOOLTIP.pumpSuctionPressure)}
@@ -304,9 +314,7 @@ export const PUMP_PROPERTIES_PRESENTER = {
         };
 
         const updateFromInput = (value) => {
-            let parsed = parseInt(value, 10);
-            if (Number.isNaN(parsed)) parsed = 0;
-            const clamped = Math.max(0, Math.min(100, parsed));
+            const clamped = parsePercentInput(value);
             numInput.value = clamped;
             slider.value = clamped;
             comp.setAcionamento(clamped);
@@ -318,7 +326,7 @@ export const PUMP_PROPERTIES_PRESENTER = {
         bind('input-vazmax', 'change', (event) => {
             validateInputWithFeedback(
                 event.target,
-                (value, name) => InputValidator.validateFlow(baseFromDisplay('flow', value), 500, name),
+                (value, name) => InputValidator.validatePositiveNumber(baseFromDisplay('flow', value), VALIDATION_LIMITS.pumpNominalFlowLps.max, name, 'flow'),
                 'Vazão nominal',
                 (validated) => {
                     comp.vazaoNominal = validated;
@@ -345,7 +353,7 @@ export const PUMP_PROPERTIES_PRESENTER = {
         bind('input-pressao-max-bomba', 'change', (event) => {
             validateInputWithFeedback(
                 event.target,
-                (value, name) => InputValidator.validatePressure(baseFromDisplay('pressureDiff', value), 20, name),
+                (value, name) => InputValidator.validatePressure(baseFromDisplay('pressureDiff', value), 20, name, 'pressureDiff'),
                 'Carga máxima',
                 (validated) => {
                     comp.pressaoMaxima = validated;
@@ -367,7 +375,7 @@ export const PUMP_PROPERTIES_PRESENTER = {
         bind('input-npsh-bomba', 'change', (event) => {
             validateInputWithFeedback(
                 event.target,
-                (value, name) => InputValidator.validateNPSH(baseFromDisplay('length', value), name),
+                (value, name) => InputValidator.validateNPSH(baseFromDisplay('length', value), name, 'length'),
                 'NPSH requerido',
                 (validated) => {
                     comp.npshRequeridoM = validated;
@@ -395,13 +403,13 @@ export const PUMP_PROPERTIES_PRESENTER = {
                 
                 const feedbackAjuste = byId('texto-acao-alerta-npsh');
                 if (feedbackAjuste) {
-                    feedbackAjuste.textContent = `Ajustado para ${comp.npshRequeridoM.toFixed(2)} m.`;
+                    feedbackAjuste.textContent = `Ajustado para ${formatMeasuredValue('length', comp.npshRequeridoM, 2)}.`;
                     feedbackAjuste.style.color = isDark ? '#27ae60' : '#1e8449';
                     feedbackAjuste.hidden = false;
                 }
                 const npshInput = byId('input-npsh-bomba');
                 if (npshInput) {
-                    npshInput.value = comp.npshRequeridoM.toFixed(2);
+                    npshInput.value = displayEditableUnitValue('length', comp.npshRequeridoM, 2);
                 }
             }
         });

@@ -77,6 +77,14 @@ export class HydraulicNetworkContext {
         return this.engine.usarAlturaRelativa;
     }
 
+    get usarNpshaRealista() {
+        return this.engine.usarNpshaRealista === true;
+    }
+
+    get usarAtuadorBancadaReal() {
+        return this.engine.usarAtuadorBancadaReal === true;
+    }
+
     resetHydraulicState() {
         this.engine.resetHydraulicState();
     }
