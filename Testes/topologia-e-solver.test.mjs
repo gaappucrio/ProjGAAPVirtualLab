@@ -1903,3 +1903,52 @@ test('cano ideal: drenos adicionados com a simulação rodando dividem a vazão 
         assert.ok(Math.abs(vazaoM3h - 8) < 0.01, `dreno ${i + 1}: ${vazaoM3h.toFixed(2)} m³/h em vez de 8`);
     });
 });
+
+test('cano ideal: tanque aberto com dois drenos em paralelo drena estável, sem oscilar entre ticks', () => {
+    const engine = createEngine();
+    const fonte = new FonteLogica('F-tq2', 'F-tq2', 0, 0);
+    const tanque = new TanqueLogico('T-tq2', 'T-tq2', 160, 0);
+    engine.add(fonte);
+    engine.add(tanque);
+    fonte.conectarSaida(tanque);
+    engine.addConnection(new ConnectionModel({ sourceId: fonte.id, targetId: tanque.id }));
+    const saidas = [0, 80].map((y, i) => {
+        const dreno = new DrenoLogico(`D-tq2-${i}`, `D-tq2-${i}`, 400, y);
+        engine.add(dreno);
+        tanque.conectarSaida(dreno);
+        const conexao = new ConnectionModel({ sourceId: tanque.id, targetId: dreno.id });
+        engine.addConnection(conexao);
+        return conexao;
+    });
+    for (let passo = 0; passo < 3000; passo += 1) engine.tickPipeline.advance(0.1);
+    // Ticks consecutivos (pares e ímpares): uma oscilação de período 2 não pode passar despercebida.
+    for (let passo = 0; passo < 6; passo += 1) {
+        engine.tickPipeline.advance(0.1);
+        saidas.forEach((conexao, i) => {
+            const vazaoM3h = engine.getConnectionState(conexao).flowLps * 3.6;
+            assert.ok(Math.abs(vazaoM3h - 16) < 0.05, `saída ${i + 1} no tick ${passo}: ${vazaoM3h.toFixed(2)} m³/h em vez de 16`);
+        });
+    }
+});
+
+test('cano ideal com altura relativa: drenos acima e abaixo adicionados rodando dividem só entre os que descem', () => {
+    const engine = createEngine();
+    engine.usarAlturaRelativa = true;
+    const fonte = new FonteLogica('F-hr', 'F-hr', 0, 0);
+    fonte.vazaoMaxima = 32 / 3.6;
+    engine.add(fonte);
+    const conexoes = [];
+    // y cresce para baixo: -80 px sobe 1 m, +120 px desce 1,5 m (dois drenos na mesma cota abaixo da fonte).
+    [-160, -80, 120, 120].forEach((y, i) => {
+        const dreno = new DrenoLogico(`D-hr-${i}`, `D-hr-${i}`, 400, y);
+        engine.add(dreno);
+        fonte.conectarSaida(dreno);
+        const conexao = new ConnectionModel({ sourceId: fonte.id, targetId: dreno.id });
+        engine.addConnection(conexao);
+        conexoes.push(conexao);
+        for (let passo = 0; passo < 200; passo += 1) engine.tickPipeline.advance(0.05);
+    });
+    const vazoesM3h = conexoes.map((conexao) => engine.getConnectionState(conexao).flowLps * 3.6);
+    assert.ok(vazoesM3h[0] < 0.01 && vazoesM3h[1] < 0.01, `drenos acima da fonte sem vazão: ${vazoesM3h.map((v) => v.toFixed(2)).join(' | ')}`);
+    assert.ok(Math.abs(vazoesM3h[2] - 16) < 0.05 && Math.abs(vazoesM3h[3] - 16) < 0.05, `drenos de baixo 16 | 16: ${vazoesM3h.map((v) => v.toFixed(2)).join(' | ')}`);
+});

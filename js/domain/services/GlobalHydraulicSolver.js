@@ -347,13 +347,14 @@ export class GlobalHydraulicSolver {
         });
     }
 
-    // A indeterminação da divisão só existe com ramos ideais em paralelo (mesmo nó de origem ou de destino).
-    // Um ramo ideal sozinho mantém o valor plano de antes, sem o termo linear mínimo (ver evaluateLink).
+    // A indeterminação da divisão só existe com ramos ideais em paralelo (mesmo nó de origem ou de destino):
+    // o valor de um ramo sem perdas é plano em Q e o Newton soma a mesma correção a todos, então cada ramo
+    // conserva o desvio da vazão de partida. Marca os ramos abertos nessa situação; ver equalizeIdealBranchGuesses.
     markParallelIdealBranches(links) {
         const countBy = (key) => {
             const counts = new Map();
             links.forEach((link) => {
-                if (link.kind !== 'connection' || !link.idealBranch) return;
+                if (link.kind !== 'connection' || !link.idealBranch || !link.open) return;
                 counts.set(link[key], (counts.get(link[key]) || 0) + 1);
             });
             return counts;
@@ -362,7 +363,30 @@ export class GlobalHydraulicSolver {
         const byTo = countBy('to');
         links.forEach((link) => {
             if (link.kind !== 'connection' || !link.idealBranch) return;
-            link.idealBranch = byFrom.get(link.from) > 1 || byTo.get(link.to) > 1;
+            link.idealBranch = link.open && (byFrom.get(link.from) > 1 || byTo.get(link.to) > 1);
+        });
+    }
+
+    // A divisão entre ramos ideais em paralelo não pode herdar o histórico (drenos adicionados com a
+    // simulação rodando davam 7,4 | 13,6 | 2,5 | 8,6 L/s em vez de 8 × 4): a vazão de partida desses ramos
+    // vira a média do grupo, e a solução simétrica fica igual a que se obtém após pausar. Só muda o ponto de
+    // partida do Newton, sem somar resistência (um termo linear mínimo deslocava a pressão do colchão do tanque
+    // e fazia a saída de tanque aberto oscilar entre 0,85 e 31,15 m³/h por ramo).
+    equalizeIdealBranchGuesses(links, flows) {
+        ['from', 'to'].forEach((key) => {
+            const groups = new Map();
+            links.forEach((link) => {
+                if (!link.idealBranch || !link.open) return;
+                if (!groups.has(link[key])) groups.set(link[key], []);
+                groups.get(link[key]).push(link);
+            });
+            groups.forEach((group) => {
+                if (group.length < 2) return;
+                const mean = group.reduce((sum, link) => sum + flows[link.index], 0) / group.length;
+                group.forEach((link) => {
+                    flows[link.index] = mean;
+                });
+            });
         });
     }
 
@@ -780,14 +804,7 @@ export class GlobalHydraulicSolver {
 
     evaluateLink(link, flowLps) {
         if (link.kind === 'connection') {
-            // Ramo ideal (cano de 0 m e nenhum K): o valor é plano em Q, e o Newton só soma a mesma correção
-            // a todos os ramos em paralelo, então a divisão herda o histórico (drenos adicionados com a
-            // simulação rodando davam 7,4 | 13,6 | 2,5 | 8,6 L/s em vez de 8 × 4). O termo linear mínimo,
-            // o mesmo piso da derivada, torna a solução única; só ramos ideais em paralelo o recebem
-            // (markParallelIdealBranches) para não deslocar os demais: os status comparam pressões
-            // com tolerância de 1e-7 bar.
             return (Math.sign(flowLps) * this.connectionLossBar(link, flowLps))
-                + (link.idealBranch ? MIN_LINK_DERIVATIVE_BAR_PER_LPS * flowLps : 0)
                 - link.staticHeadBar
                 + (link.inertiaCoeff * (flowLps - link.previousFlowLps));
         }
@@ -858,6 +875,9 @@ export class GlobalHydraulicSolver {
         let passes = 0;
 
         const solvePass = () => {
+            // Também a cada passe: um ramo que reabre (updateStatuses) volta com o chute padrão, e sem igualar
+            // de novo o desvio dele em relação aos irmãos ideais seria conservado.
+            this.equalizeIdealBranchGuesses(network.links, flows);
             network.links.forEach((link) => {
                 if (link.kind === 'pump') link.cavitationFactor = link.initialCavitationFactor;
             });
