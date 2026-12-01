@@ -300,7 +300,7 @@ test('vaso fechado com colchao de gas enche ate equilibrar a pressao de alimenta
 });
 
 // Vaso fechado alimentado acima da pressão máxima do colchão de gás (pré-carga 0,5 bar e piso de 2% de
-// gás: 1,513·50 − 1,013 = 74,65 barg). Cheio de líquido, o vaso trava: só entra o que sai, sem sumir massa.
+// gás: 1,513·50 − 1,013 = 74,65 bar manométrica). Cheio de líquido, o vaso trava: só entra o que sai, sem sumir massa.
 function montarVasoTravado(aberturaSaida) {
     const engine = createEngine();
     const fonte = new FonteLogica(`F-trava-${aberturaSaida}`, 'F', 0, 0);
@@ -598,7 +598,7 @@ test('tanque ideal (sem coluna nem perdas nos bocais) e passante como o vaso do 
     for (let t = 0; t < 1800 && !engine.getSteadyStateStatus()?.steady; t += 0.1) engine.tickPipeline.advance(0.1);
     assert.equal(engine.getSteadyStateStatus()?.steady, true, 'Atinge o regime permanente');
 
-    // DWSIM: P entrada = P saída = 4,3096 barg no tanque; descarga da bomba a 4,3135 barg.
+    // DWSIM: P entrada = P saída = 4,3096 bar manométrica no tanque; descarga da bomba a 4,3135 bar manométrica.
     approx(tanque.pressaoEntradaAtualBar, tanque.pressaoSaidaAtualBar, 1e-6, 'Tanque passante: P entrada = P saida');
     approx(tanque.pressaoSaidaAtualBar, 4.3096, 0.02, 'P do tanque igual a do DWSIM');
     approx(porTag('PUMP-1').pressaoDescargaAtualBar, 4.3135, 0.02, 'Descarga da bomba igual a do DWSIM');
@@ -1236,7 +1236,7 @@ test('pressao manometrica abaixo da atmosfera fica negativa na valvula e no perf
     engine.isRunning = true;
     for (let i = 0; i < 300; i += 1) engine.tickPipeline.advance(0.1);
 
-    // DWSIM: fonte a -0,513 barg, saída da válvula a -0,6048 barg, dreno a -0,6078 barg.
+    // DWSIM: fonte a -0,513 bar manométrica, saída da válvula a -0,6048 bar manométrica, dreno a -0,6078 bar manométrica.
     const valvula = engine.componentes.find((c) => c.tag === 'VALVE-1');
     approx(valvula.pressaoSaidaAtualBar, -0.6048, 0.005, 'P de saida da valvula');
     approx(valvula.pressaoSaidaAtualBar, valvula.pressaoEntradaAtualBar - valvula.deltaPAtualBar, 1e-9, 'P saida = P entrada - deltaP');
@@ -1270,7 +1270,7 @@ test('trocador em vacuo: pressoes de saida negativas e risco de ebulicao pela pr
     assert.ok(trocador.pressaoSaidaAtualBar < -0.5, `Saida abaixo da atmosfera: ${trocador.pressaoSaidaAtualBar}`);
     approx(trocador.pressaoSaidaAtualBar, engine.getConnectionState(saida).sourcePressureBar, 0.005, 'Saida do trocador = inicio do cano');
     // A ~85 °C a pressão de vapor da água (~0,58 bar abs) passa da pressão absoluta na saída (~0,41 bar):
-    // a 0 barg (pressão cortada) a mesma água não ferveria.
+    // a 0 bar manométrica (pressão cortada) a mesma água não ferveria.
     assert.ok(trocador.temperaturaSaidaC > 80, `Agua quente na saida: ${trocador.temperaturaSaidaC}`);
     assert.equal(trocador.riscoEbulicao1, true, 'Risco de ebulicao na saida em vacuo');
 });

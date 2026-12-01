@@ -148,7 +148,7 @@ test('bug 3: pressão das correntes é absoluta no DWSIM e vira manométrica no 
         grafico('F', 'MaterialStream', { saidas: [['D']] }),
         grafico('D', 'MaterialStream', { entradas: [['F']] })
     ], [corrente('F', { pressaoPa: 101325 }), corrente('D', { pressaoPa: 38000 })]));
-    approx(componentePorTag(sintetico.workspace, 'F').pressaoFonteBar, 0, 1e-9, 'fonte a 1 atm = 0 barg');
+    approx(componentePorTag(sintetico.workspace, 'F').pressaoFonteBar, 0, 1e-9, 'fonte a 1 atm = 0 bar manométrica');
     approx(componentePorTag(sintetico.workspace, 'D').pressaoSaidaBar, 0.38 - 1.01325, 1e-9, 'dreno sob vácuo');
 });
 

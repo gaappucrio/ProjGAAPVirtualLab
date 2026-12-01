@@ -17,6 +17,7 @@ import {
     setValue,
     validateInputWithFeedback
 } from '../PropertyPresenterShared.js';
+import { formatMeasuredValue } from '../PropertyValueFormatters.js';
 import {
     VALVE_FLOW_COEFFICIENT_UNITS,
     VALVE_PROFILE_DEFINITIONS
@@ -58,7 +59,7 @@ function formatValveSizingMetrics(diagnostico) {
     if (!diagnostico) return '';
 
     return [
-        `ΔP: ${displayUnitValue('pressureDiff', diagnostico.quedaPressaoBar, 2)}`,
+        `ΔP: ${formatMeasuredValue('pressureDiff', diagnostico.quedaPressaoBar, 2)}`,
         `Abertura: ${diagnostico.aberturaPercent.toFixed(1)}%`,
         `Cv: ${diagnostico.cvAtual.toFixed(1)} -> ${diagnostico.cvSugerido.toFixed(1)}`,
         `K: ${diagnostico.perdaLocalKAtual.toFixed(3)} -> ${diagnostico.perdaLocalKSugerida.toFixed(3)}`

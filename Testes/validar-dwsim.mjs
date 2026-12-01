@@ -30,7 +30,7 @@ const TEMPO_MAXIMO_S = 1800;
 
 // Tolerâncias: relativa (2%) com piso absoluto por unidade, para grandezas próximas de zero.
 // Temperatura (°C) tem zero de escala arbitrário: só diferença absoluta. Pressão manométrica
-// (barg) também, então os 2% incidem sobre a pressão ABSOLUTA, que tem zero físico.
+// (bar manométrica) também, então os 2% incidem sobre a pressão ABSOLUTA, que tem zero físico.
 const TOLERANCIA_RELATIVA = 0.02;
 const PRESSAO_ATMOSFERICA_BAR = PRESSAO_ATMOSFERICA_PA * 1e-5;
 // Abaixo disto a vazão é tratada como nula ao decidir se uma pressão do GAAP é comparável.
@@ -46,7 +46,7 @@ const GRANDEZAS_AFETADAS_PELA_CURVA = new Set(['vazaoLps', 'vazaoSaidaLps', 'del
 const TOLERANCIA_ABSOLUTA = {
     'L/s': 0.01,
     bar: 0.005,
-    barg: 0.01,
+    barg: 0.01, // chave interna da pressão manométrica; exibida como [bar]
     m: 0.05,
     kW: 0.05,
     '°C': 0.5
@@ -307,14 +307,14 @@ const GRANDEZAS = {
     vazaoCorrente2Lps: ['Vazão corrente 2', 'L/s', 'resultado'],
     deltaPBar: ['ΔP', 'bar', 'resultado'],
     npshDisponivelM: ['NPSHa sem v²/2g', 'm', 'resultado'],
-    pressaoEntradaBarg: ['P entrada', 'barg', 'resultado'],
-    pressaoSaidaBarg: ['P saída', 'barg', 'resultado'],
+    pressaoEntradaBarg: ['P entrada (man.)', 'barg', 'resultado'],
+    pressaoSaidaBarg: ['P saída (man.)', 'barg', 'resultado'],
     cargaTermicaKw: ['Calor Trocado', 'kW', 'resultado'],
     temperaturaSaidaQuenteC: ['T saída quente', '°C', 'resultado'],
     temperaturaSaidaFriaC: ['T saída fria', '°C', 'resultado'],
     vazaoMaximaFonteLps: ['Vazão máxima da fonte', 'L/s', 'entrada'],
-    pressaoFonteBarg: ['Pressão da fonte', 'barg', 'entrada'],
-    pressaoDrenoBarg: ['Pressão do dreno', 'barg', 'entrada']
+    pressaoFonteBarg: ['P fonte (man.)', 'barg', 'entrada'],
+    pressaoDrenoBarg: ['P dreno (man.)', 'barg', 'entrada']
 };
 
 // ------------------------------------------------------------------
@@ -472,7 +472,7 @@ async function validarTemplate(arquivo) {
             linhas.push({
                 Equipamento: `${tag} (${tipo})`,
                 Dado: dado,
-                Grandeza: `${nome} [${unidade}]`,
+                Grandeza: `${nome} [${unidade === 'barg' ? 'bar' : unidade}]`,
                 GAAP: formatar(gaap[chave]),
                 DWSIM: formatar(referencia),
                 Erro: erro,
@@ -507,7 +507,7 @@ const arquivos = argumentos.length > 0
         .filter((nome) => nome.toLowerCase().endsWith('.dwxmz'))
         .map((nome) => path.join(PLANTAS_DIR, nome));
 
-console.log(`Tolerância: ${TOLERANCIA_RELATIVA * 100}% (pisos absolutos: ${JSON.stringify(TOLERANCIA_ABSOLUTA)})`);
+console.log(`Tolerância: ${TOLERANCIA_RELATIVA * 100}% (pisos absolutos: ${JSON.stringify(TOLERANCIA_ABSOLUTA).replace('"barg"', '"bar manométrica"')})`);
 const placar = { resultados: 0, totalResultados: 0, entradas: 0, totalEntradas: 0 };
 for (const arquivo of arquivos) {
     const resultado = await validarTemplate(arquivo);

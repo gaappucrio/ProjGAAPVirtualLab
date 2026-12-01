@@ -63,7 +63,7 @@ export class InputValidator {
     }
 
     /**
-     * Valida pressão manométrica de fronteira (bar g). Negativa é vácuo, até o zero absoluto (−Patm),
+     * Valida pressão manométrica de fronteira (bar). Negativa é vácuo, até o zero absoluto (−Patm),
      * como as correntes do DWSIM sob vácuo.
      */
     static validateGaugePressure(value, maxPressure = 100, fieldName = 'Pressão', atmosphericBar = DEFAULT_ATMOSPHERIC_PRESSURE_BAR) {

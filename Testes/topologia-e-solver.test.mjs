@@ -1952,3 +1952,53 @@ test('cano ideal com altura relativa: drenos acima e abaixo adicionados rodando 
     assert.ok(vazoesM3h[0] < 0.01 && vazoesM3h[1] < 0.01, `drenos acima da fonte sem vazão: ${vazoesM3h.map((v) => v.toFixed(2)).join(' | ')}`);
     assert.ok(Math.abs(vazoesM3h[2] - 16) < 0.05 && Math.abs(vazoesM3h[3] - 16) < 0.05, `drenos de baixo 16 | 16: ${vazoesM3h.map((v) => v.toFixed(2)).join(' | ')}`);
 });
+
+test('cano ideal: segundo dreno adicionado à saída de um tanque aberto que já drena dá divisão igual', () => {
+    const engine = createEngine();
+    const fonte = new FonteLogica('F-tq3', 'F-tq3', 0, 0);
+    const tanque = new TanqueLogico('T-tq3', 'T-tq3', 160, 0);
+    engine.add(fonte);
+    engine.add(tanque);
+    fonte.conectarSaida(tanque);
+    engine.addConnection(new ConnectionModel({ sourceId: fonte.id, targetId: tanque.id }));
+    const saidas = [];
+    [0, 80].forEach((y, i) => {
+        const dreno = new DrenoLogico(`D-tq3-${i}`, `D-tq3-${i}`, 400, y);
+        engine.add(dreno);
+        tanque.conectarSaida(dreno);
+        const conexao = new ConnectionModel({ sourceId: tanque.id, targetId: dreno.id });
+        engine.addConnection(conexao);
+        saidas.push(conexao);
+        for (let passo = 0; passo < 1500; passo += 1) engine.tickPipeline.advance(0.1);
+    });
+    saidas.forEach((conexao, i) => {
+        const vazaoM3h = engine.getConnectionState(conexao).flowLps * 3.6;
+        assert.ok(Math.abs(vazaoM3h - 16) < 0.05, `saída ${i + 1}: ${vazaoM3h.toFixed(2)} m³/h em vez de 16`);
+    });
+});
+
+test('cano ideal: ramos que dividem um nó livre não são igualados por um nó de pressão fixa (grafo em N)', () => {
+    // F1 (10 m³/h) → D1 e D2; F2 (teto alto) → D2. Os dois canos de F1 são idênticos: 5 | 5, qualquer que seja a vazão de F2.
+    [20, 100].forEach((tetoF2M3h) => {
+        const engine = createEngine();
+        const f1 = new FonteLogica('F1-n', 'F1-n', 0, 0);
+        const f2 = new FonteLogica('F2-n', 'F2-n', 0, 200);
+        f1.vazaoMaxima = 10 / 3.6;
+        f2.vazaoMaxima = tetoF2M3h / 3.6;
+        const d1 = new DrenoLogico('D1-n', 'D1-n', 400, 0);
+        const d2 = new DrenoLogico('D2-n', 'D2-n', 400, 100);
+        [f1, f2, d1, d2].forEach((c) => engine.add(c));
+        const conexoes = [[f1, d1], [f1, d2], [f2, d2]].map(([origem, destino]) => {
+            origem.conectarSaida(destino);
+            const conexao = new ConnectionModel({ sourceId: origem.id, targetId: destino.id });
+            engine.addConnection(conexao);
+            return conexao;
+        });
+        for (let passo = 0; passo < 400; passo += 1) engine.tickPipeline.advance(0.1);
+        const vazoes = conexoes.map((conexao) => engine.getConnectionState(conexao).flowLps * 3.6);
+        assert.ok(Math.abs(vazoes[0] - 5) < 0.01 && Math.abs(vazoes[1] - 5) < 0.01,
+            `F1 divide 5 | 5 com F2 a ${tetoF2M3h}: ${vazoes.map((v) => v.toFixed(3)).join(' | ')}`);
+        assert.ok(Math.abs(vazoes[2] - tetoF2M3h) < 0.01, `F2 entrega ${tetoF2M3h}: ${vazoes[2].toFixed(3)}`);
+    });
+});
+

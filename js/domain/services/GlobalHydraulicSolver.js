@@ -372,11 +372,14 @@ export class GlobalHydraulicSolver {
     // vira a média do grupo, e a solução simétrica fica igual a que se obtém após pausar. Só muda o ponto de
     // partida do Newton, sem somar resistência (um termo linear mínimo deslocava a pressão do colchão do tanque
     // e fazia a saída de tanque aberto oscilar entre 0,85 e 31,15 m³/h por ramo).
-    equalizeIdealBranchGuesses(links, flows) {
+    equalizeIdealBranchGuesses(links, flows, nodeState) {
         ['from', 'to'].forEach((key) => {
             const groups = new Map();
             links.forEach((link) => {
                 if (!link.idealBranch || !link.open) return;
+                // Só um nó livre acopla os ramos (soma de vazões); num nó de pressão fixa cada ramo é independente,
+                // e igualar ali desfazia a divisão de outro grupo (fonte → 2 drenos mais outra fonte → um deles).
+                if (nodeState.get(link[key])?.fixed !== false) return;
                 if (!groups.has(link[key])) groups.set(link[key], []);
                 groups.get(link[key]).push(link);
             });
@@ -877,7 +880,7 @@ export class GlobalHydraulicSolver {
         const solvePass = () => {
             // Também a cada passe: um ramo que reabre (updateStatuses) volta com o chute padrão, e sem igualar
             // de novo o desvio dele em relação aos irmãos ideais seria conservado.
-            this.equalizeIdealBranchGuesses(network.links, flows);
+            this.equalizeIdealBranchGuesses(network.links, flows, nodeState);
             network.links.forEach((link) => {
                 if (link.kind === 'pump') link.cavitationFactor = link.initialCavitationFactor;
             });

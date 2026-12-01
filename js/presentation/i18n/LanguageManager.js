@@ -10,7 +10,7 @@ const TOOLTIP_TEXTS = {
             categorias: {
                 pressure: {
                     label: 'Pressão',
-                    hint: 'Unidade usada para exibir e editar pressão.'
+                    hint: 'Unidade usada para exibir e editar pressão. Sem sufixo = manométrica (padrão); abs = absoluta (soma a pressão atmosférica).'
                 },
                 flow: {
                     label: 'Vazão',
@@ -72,10 +72,10 @@ const TOOLTIP_TEXTS = {
             temperaturaFluido: 'Temperatura atual do fluido que escoa neste Cano.'
         },
         componentes: {
-            sourcePressure: 'Pressão manométrica disponível na fronteira de entrada da planta. Valores negativos representam vácuo, até o zero absoluto (−Patm).',
+            sourcePressure: 'Pressão disponível na fronteira de entrada da planta (manométrica, salvo na unidade abs). Abaixo da atmosfera é vácuo, até o zero absoluto.',
             sourceFlow: 'Limite máximo de vazão que a fonte consegue entregar.',
             sourceCurrentFlow: 'Vazão atualmente entregue pela fonte.',
-            sinkPressure: 'Contrapressão manométrica imposta pela fronteira de saída, depois da perda de entrada do dreno. Valores negativos representam vácuo, até o zero absoluto (−Patm).',
+            sinkPressure: 'Contrapressão imposta pela fronteira de saída, depois da perda de entrada do dreno (manométrica, salvo na unidade abs). Abaixo da atmosfera é vácuo, até o zero absoluto.',
             sinkCurrentFlow: 'Vazão atualmente absorvida pela saída.',
             sinkFluid: 'Fluido atualmente recebido na saída.',
             sinkFluidTemperature: 'Temperatura do fluido recebido nesta saída.',
@@ -156,9 +156,9 @@ const TOOLTIP_TEXTS = {
             tankCd: 'Coeficiente de descarga efetivo da saída do tanque.',
             tankNozzleLosses: 'Inclui as perdas singulares dos bocais: 1/Cd² na saída e K = 1 na entrada (energia cinética do jato dissipada no líquido), na velocidade do cano. Desligado (padrão), os bocais não têm perda, como no tanque do DWSIM estacionário.',
             tankLiquidColumn: 'Inclui a coluna de líquido (rho·g·h) na pressão do fundo e dos bocais. Desligado, a pressão do tanque é só a do gás no topo, como no tanque do DWSIM estacionário; um tanque aberto deixa de escoar por gravidade.',
-            tankBottomPressure: 'Pressão manométrica no fundo do tanque: pressão do gás no topo mais a coluna de líquido (rho·g·h).',
+            tankBottomPressure: 'Pressão no fundo do tanque (manométrica, salvo na unidade abs): pressão do gás no topo mais a coluna de líquido (rho·g·h).',
             tankType: 'Aberto: o topo fica à pressão atmosférica e a saída enxerga só a coluna de líquido; cheio, transborda. Fechado: um colchão de gás comprimido (lei de Boyle) pressuriza o vaso, como num tanque hidropneumático.',
-            tankPrecharge: 'Pressão manométrica do gás com o vaso vazio. Ao encher, o gás é comprimido e a pressão sobe na proporção volume total / volume de gás.',
+            tankPrecharge: 'Pressão do gás com o vaso vazio (manométrica, salvo na unidade abs). Ao encher, o gás é comprimido e a pressão sobe na proporção volume total / volume de gás.',
             tankOverflow: 'Vazão que sai pelo ladrão quando o tanque aberto está cheio; a massa continua contabilizada no balanço.',
             tankRelief: 'Válvula de segurança/alívio (PSV) ideal do vaso fechado: quando a pressão do gás atinge este ajuste, ela para de subir e o excedente sai como alívio, contabilizado no balanço. Desligada, o vaso enche até a trava hidráulica (gás no mínimo de 2%) e passa a ver a pressão da rede.',
             tankReliefFlow: 'Vazão que sai pela válvula de alívio (PSV) do vaso fechado; a massa continua contabilizada no balanço.',
@@ -181,7 +181,7 @@ const TOOLTIP_TEXTS = {
             categorias: {
                 pressure: {
                     label: 'Pressure',
-                    hint: 'Unit used to display and edit pressure.'
+                    hint: 'Unit used to display and edit pressure. No suffix = gauge (default); abs = absolute (adds atmospheric pressure).'
                 },
                 flow: {
                     label: 'Flow',
@@ -243,10 +243,10 @@ const TOOLTIP_TEXTS = {
             temperaturaFluido: 'Current temperature of the fluid flowing in this line.'
         },
         componentes: {
-            sourcePressure: 'Gauge pressure available at the plant inlet boundary. Negative values mean vacuum, down to absolute zero (−Patm).',
+            sourcePressure: 'Pressure available at the plant inlet boundary (gauge, except in the abs unit). Below atmospheric is vacuum, down to absolute zero.',
             sourceFlow: 'Maximum flow limit the source can deliver.',
             sourceCurrentFlow: 'Flow currently delivered by the source.',
-            sinkPressure: 'Gauge backpressure imposed by the outlet boundary, after the sink inlet loss. Negative values mean vacuum, down to absolute zero (−Patm).',
+            sinkPressure: 'Backpressure imposed by the outlet boundary, after the sink inlet loss (gauge, except in the abs unit). Below atmospheric is vacuum, down to absolute zero.',
             sinkCurrentFlow: 'Flow currently absorbed by the outlet.',
             sinkFluid: 'Fluid currently received at the outlet.',
             sinkFluidTemperature: 'Temperature of the fluid received at this outlet.',
@@ -327,9 +327,9 @@ const TOOLTIP_TEXTS = {
             tankCd: 'Effective discharge coefficient of the tank outlet.',
             tankNozzleLosses: 'Includes the nozzle minor losses: 1/Cd² at the outlet and K = 1 at the inlet (jet kinetic energy dissipated in the liquid), at the pipe velocity. When off (default), the nozzles are lossless, like the DWSIM steady-state tank.',
             tankLiquidColumn: 'Includes the liquid column (rho·g·h) in the bottom and nozzle pressures. When off, the tank pressure is only the gas pressure at the top, like the DWSIM steady-state tank; an open tank no longer drains by gravity.',
-            tankBottomPressure: 'Gauge pressure at the tank bottom: gas pressure at the top plus the liquid column (rho·g·h).',
+            tankBottomPressure: 'Pressure at the tank bottom (gauge, except in the abs unit): gas pressure at the top plus the liquid column (rho·g·h).',
             tankType: "Open: the top is at atmospheric pressure and the outlet only sees the liquid column; when full, it overflows. Closed: a compressed gas cushion (Boyle's law) pressurizes the vessel, like a hydropneumatic tank.",
-            tankPrecharge: 'Gauge gas pressure with the vessel empty. As it fills, the gas is compressed and the pressure rises in proportion to total volume / gas volume.',
+            tankPrecharge: 'Gas pressure with the vessel empty (gauge, except in the abs unit). As it fills, the gas is compressed and the pressure rises in proportion to total volume / gas volume.',
             tankOverflow: 'Flow leaving through the overflow when the open tank is full; the mass is still accounted for in the balance.',
             tankRelief: 'Ideal pressure safety/relief valve (PSV) of the closed vessel: when the gas pressure reaches this setting it stops rising and the excess leaves as relief, accounted for in the balance. When off, the vessel fills up to the hydraulic lock (gas at the 2% minimum) and then sees the network pressure.',
             tankReliefFlow: 'Flow leaving through the closed vessel relief valve (PSV); the mass is still accounted for in the balance.',

@@ -155,7 +155,7 @@ export const HEAT_EXCHANGER_PROPERTIES_PRESENTER = {
                 <input type="text" id="disp-hx-delta-t" ${hintAttr(TOOLTIP.heatExchangerDeltaT)} value="${(comp.deltaTemperaturaC || 0).toFixed(2)}" disabled>
             </div>
             <div class="prop-group">
-                ${makeLabel('Queda de pressão 1', TOOLTIP.heatExchangerPressureDrop)}
+                ${makeUnitLabel('Queda de pressão 1', 'pressureDiff', TOOLTIP.heatExchangerPressureDrop)}
                 <input type="text" id="disp-hx-deltap" ${hintAttr(TOOLTIP.heatExchangerPressureDrop)} value="${displayUnitValue('pressureDiff', comp.deltaPAtualBar, 2)}" disabled>
             </div>
 
@@ -177,7 +177,7 @@ export const HEAT_EXCHANGER_PROPERTIES_PRESENTER = {
                 <input type="text" id="disp-hx-delta-t-2" ${hintAttr(TOOLTIP.heatExchangerDeltaT2 || TOOLTIP.heatExchangerDeltaT)} value="${(comp.deltaTemperatura2C || 0).toFixed(2)}" disabled>
             </div>
             <div class="prop-group">
-                ${makeLabel('Queda de pressão 2', TOOLTIP.heatExchangerPressureDrop2 || TOOLTIP.heatExchangerPressureDrop)}
+                ${makeUnitLabel('Queda de pressão 2', 'pressureDiff', TOOLTIP.heatExchangerPressureDrop2 || TOOLTIP.heatExchangerPressureDrop)}
                 <input type="text" id="disp-hx-deltap-2" ${hintAttr(TOOLTIP.heatExchangerPressureDrop2 || TOOLTIP.heatExchangerPressureDrop)} value="${displayUnitValue('pressureDiff', comp.deltaP2AtualBar ?? 0, 2)}" disabled>
             </div>
         `;
