@@ -17,6 +17,7 @@ import { formatUnitValue, getUnitPreferences, getUnitSymbol } from '../units/Dis
 const EXPORT_METADATA_COLUMNS = [
     'Data da exportação',
     'Altura relativa',
+    'Tanque real',
     'Tempo simulado (s)',
     'Regime permanente',
     'Regime permanente desde (s)'
@@ -183,6 +184,7 @@ const EXPORT_LABELS_EN = {
     Conexões: 'Connections',
     'Data da exportação': 'Export date',
     'Altura relativa': 'Relative height',
+    'Tanque real': 'Real tank',
     'Nome do componente': 'Component name',
     'Tipo do componente': 'Component type',
     'Posição X': 'X position',
@@ -335,6 +337,8 @@ const EXPORT_VALUE_TRANSLATIONS_EN = {
     Não: 'No',
     Ligada: 'Enabled',
     Desligada: 'Disabled',
+    Ligado: 'Enabled',
+    Desligado: 'Disabled',
     Entrada: 'Inlet',
     Saída: 'Outlet',
     Bomba: 'Pump',
@@ -343,8 +347,8 @@ const EXPORT_VALUE_TRANSLATIONS_EN = {
     Tanque: 'Tank',
     Componente: 'Component',
     agua: 'Water',
-    oleo_leve: 'Light oil',
-    glicol_30: 'Glycol 30%',
+    oleo_leve: 'ISO VG 32 oil',
+    glicol_30: 'Ethylene glycol 30%',
     custom: 'Custom',
     equal_percentage: 'Equal percentage',
     linear: 'Linear',
@@ -355,6 +359,7 @@ const EXPORT_VALUE_TRANSLATIONS_EN = {
 
 const LOCALIZED_VALUE_COLUMNS = new Set([
     'Altura relativa',
+    'Tanque real',
     'Regime permanente',
     'Tipo de tanque',
     'Tipo do componente',
@@ -503,6 +508,8 @@ function buildExportMetadataRows(engine, timestamp) {
     return [{
         'Data da exportação': timestamp.toLocaleString('pt-BR'),
         'Altura relativa': heightModeValue(engine?.usarAlturaRelativa === true),
+        // Toggle "Tanque real (colchão de gás)"; desligado, o vaso fechado é passante (DWSIM).
+        'Tanque real': engine?.usarTanqueReal === true ? 'Ligado' : 'Desligado',
         'Tempo simulado (s)': numberValue(engine?.elapsedTime || 0, 3),
         'Regime permanente': booleanValue(steadyState?.steady === true),
         'Regime permanente desde (s)': steadyState?.steady === true ? numberValue(steadyState.steadySinceS, 3) : ''

@@ -278,6 +278,7 @@ test('valvula fechada retem a pressao de montante como um manometro real', () =>
 
 test('vaso fechado com colchao de gas enche ate equilibrar a pressao de alimentacao (Boyle)', () => {
     const engine = createEngine();
+    engine.setUsarTanqueReal(true); // colchão de gás: toggle "Tanque real" ligado
     const fonte = new FonteLogica('F-vaso', 'F-vaso', 0, 0);
     const vaso = new TanqueLogico('T-vaso', 'T-vaso', 0, 0);
     fonte.pressaoFonteBar = 2.0;
@@ -303,6 +304,7 @@ test('vaso fechado com colchao de gas enche ate equilibrar a pressao de alimenta
 // gás: 1,513·50 − 1,013 = 74,65 bar manométrica). Cheio de líquido, o vaso trava: só entra o que sai, sem sumir massa.
 function montarVasoTravado(aberturaSaida) {
     const engine = createEngine();
+    engine.setUsarTanqueReal(true); // colchão de gás: toggle "Tanque real" ligado
     const fonte = new FonteLogica(`F-trava-${aberturaSaida}`, 'F', 0, 0);
     const vaso = new TanqueLogico(`T-trava-${aberturaSaida}`, 'T', 200, 0);
     const valvula = criarValvula(`V-trava-${aberturaSaida}`, 5);
@@ -359,6 +361,7 @@ test('vaso fechado enche ate o equilibrio de Boyle sem ultrapassa-lo (colchao im
     // passava do ponto e, sem fluxo reverso, a pressão ficava presa acima da alimentação. A 10 L/s, a
     // ultrapassagem por inércia da água (física, cresce com a vazão) fica abaixo de 0,1%.
     const engine = createEngine();
+    engine.setUsarTanqueReal(true); // colchão de gás: toggle "Tanque real" ligado
     const fonte = new FonteLogica('F-boyle-impl', 'F', 0, 0);
     const vaso = new TanqueLogico('T-boyle-impl', 'T', 200, 0);
     fonte.pressaoFonteBar = 5;
@@ -402,6 +405,7 @@ test('vaso fechado nos casos dificeis do colchao: massa conservada e estados ati
 
     // Duas fontes (100 e 80 bar, teto de 10 L/s cada) num vaso travado: antes apareciam 9.100 L/s.
     const duas = createEngine();
+    duas.setUsarTanqueReal(true); // colchão de gás: toggle "Tanque real" ligado
     const f1 = new FonteLogica('F-duas-1', 'F', 0, 0);
     const f2 = new FonteLogica('F-duas-2', 'F', 0, 200);
     const travado = vasoDe('T-duas', 979.9);
@@ -419,6 +423,7 @@ test('vaso fechado nos casos dificeis do colchao: massa conservada e estados ati
 
     // Bomba (shutoff 100 bar) de um vaso para outro travado: antes, ping-pong da bomba e 980,3 L.
     const serie = createEngine();
+    serie.setUsarTanqueReal(true); // colchão de gás: toggle "Tanque real" ligado
     const origem = vasoDe('T-serie-1', 500);
     const destino = vasoDe('T-serie-2', 979.9);
     const bomba = new BombaLogica('P-serie', 'P', 400, 0);
@@ -437,6 +442,7 @@ test('vaso fechado nos casos dificeis do colchao: massa conservada e estados ati
     // Origem quase vazia (0,3 L) bombeando para um vaso a meio: antes, a bomba virava curto no fluxo
     // reverso, as passadas esgotavam e o destino ganhava 7 L do nada.
     const quaseVazio = createEngine();
+    quaseVazio.setUsarTanqueReal(true); // colchão de gás: toggle "Tanque real" ligado
     const poucoLiquido = vasoDe('T-pouco-1', 0.3);
     const meio = vasoDe('T-pouco-2', 600);
     const bombaPouco = new BombaLogica('P-pouco', 'P', 400, 0);
@@ -455,6 +461,7 @@ test('vaso fechado nos casos dificeis do colchao: massa conservada e estados ati
     // Fonte com teto (5 L/s) igual ao espaço livre do passo (0,5 L em 0,1 s): os dois tetos fecham o
     // balanço, mas deixavam o trecho sem referência de pressão.
     const iguais = createEngine();
+    iguais.setUsarTanqueReal(true); // colchão de gás: toggle "Tanque real" ligado
     const fonteIgual = new FonteLogica('F-igual', 'F', 0, 0);
     const vasoIgual = vasoDe('T-igual', 979.5);
     fonteIgual.pressaoFonteBar = 100;
@@ -469,6 +476,7 @@ test('vaso fechado nos casos dificeis do colchao: massa conservada e estados ati
 
     // Vaso travado que fica isolado (válvula de entrada fecha): volta à pressão do gás, sem guardar a da trava.
     const isolado = createEngine();
+    isolado.setUsarTanqueReal(true); // colchão de gás: toggle "Tanque real" ligado
     const fonteIsolado = new FonteLogica('F-isolado', 'F', 0, 0);
     const valvulaIsolado = criarValvula('V-isolado', 100);
     const vasoIsolado = vasoDe('T-isolado', 979);
@@ -487,6 +495,7 @@ test('vaso fechado nos casos dificeis do colchao: massa conservada e estados ati
 
     // Enchimento rápido (teto de 1000 L/s) abaixo do limite do gás: a curva não pode ficar plana na borda.
     const rapido = createEngine();
+    rapido.setUsarTanqueReal(true); // colchão de gás: toggle "Tanque real" ligado
     const fonte = new FonteLogica('F-rapido', 'F', 0, 0);
     const enchendo = vasoDe('T-rapido', 900);
     fonte.pressaoFonteBar = 50;
@@ -500,6 +509,7 @@ test('vaso fechado nos casos dificeis do colchao: massa conservada e estados ati
 
 test('vaso cheio e fonte no teto em ramos separados: os dois tetos ficam ativos, sem ping-pong de estados', () => {
     const engine = createEngine();
+    engine.setUsarTanqueReal(true); // colchão de gás: toggle "Tanque real" ligado
     const fonteVaso = new FonteLogica('F-pp-1', 'F', 0, 0);
     const vaso = new TanqueLogico('T-pp', 'T', 200, 0);
     const fonteDreno = new FonteLogica('F-pp-2', 'F', 0, 200);
@@ -808,6 +818,7 @@ test('Torricelli com atrito: tanque aberto com nivel fixo drenando por cano 2,1 
 
 test('tanque fechado transmite pressao do colchao de gas aos bocais e ao diagnostico de setpoint', () => {
     const engine = createEngine();
+    engine.setUsarTanqueReal(true); // colchão de gás: toggle "Tanque real" ligado
     const fonte = new FonteLogica('F-vaso-sp', 'F-vaso-sp', 0, 0);
     const vaso = new TanqueLogico('T-vaso-sp', 'T-vaso-sp', 0, 0);
     const valvulaSaida = criarValvula('V-vaso-out', 80);
@@ -1236,9 +1247,11 @@ test('pressao manometrica abaixo da atmosfera fica negativa na valvula e no perf
     engine.isRunning = true;
     for (let i = 0; i < 300; i += 1) engine.tickPipeline.advance(0.1);
 
-    // DWSIM: fonte a -0,513 bar manométrica, saída da válvula a -0,6048 bar manométrica, dreno a -0,6078 bar manométrica.
-    const valvula = engine.componentes.find((c) => c.tag === 'VALVE-1');
-    approx(valvula.pressaoSaidaAtualBar, -0.6048, 0.005, 'P de saida da valvula');
+    // DWSIM (template atual): na planta da VALVE-1_copy, fonte a -0,513 bar manométrica, tanque passante a
+    // -0,5176 e saída da válvula a -0,6525 bar manométrica. (O teste usava a VALVE-1 a -0,6048, mas no
+    // template editado a planta dela parte de 0 bar manométrica e a saída fica em -0,0915.)
+    const valvula = engine.componentes.find((c) => c.tag === 'VALVE-1_copy');
+    approx(valvula.pressaoSaidaAtualBar, -0.6525, 0.005, 'P de saida da valvula');
     approx(valvula.pressaoSaidaAtualBar, valvula.pressaoEntradaAtualBar - valvula.deltaPAtualBar, 1e-9, 'P saida = P entrada - deltaP');
 
     engine.conexoes.filter((conn) => conn.sourceId === valvula.id || conn.targetId === valvula.id).forEach((conn) => {
@@ -1294,9 +1307,12 @@ test('cp(T) da água × IAPWS-IF97, mistura por entalpia e trocador com balanço
         approx(derivada, calculateSpecificHeatAtTemp(agua, temperaturaC), 1e-6 * derivada, `dh/dT = cp a ${temperaturaC} °C`);
     });
 
-    // Fluido personalizado e óleo seguem com cp constante (sem referência validável).
-    const oleo = createFluidoFromProperties({ nome: 'Óleo leve', calorEspecificoJkgK: 2000, temperatura: 25 });
-    assert.equal(cloneFluido(oleo, { temperatura: 150 }).calorEspecificoJkgK, 2000);
+    // Óleo: cp linear de Cragoe (NBS MP 97), cp ∝ 0,403 + 0,00081·t, ancorado na referência.
+    const oleo = createFluidoFromProperties({ nome: 'Óleo ISO VG 32', calorEspecificoJkgK: 2000, temperatura: 25 });
+    approx(cloneFluido(oleo, { temperatura: 150 }).calorEspecificoJkgK, 2000 * ((0.403 + 0.1215) / (0.403 + 0.02025)), 1e-6, 'cp do óleo a 150 °C');
+    // Fluido personalizado segue com cp constante (sem referência validável).
+    const outro = createFluidoFromProperties({ nome: 'Fluido X', calorEspecificoJkgK: 2000, temperatura: 25 });
+    assert.equal(cloneFluido(outro, { temperatura: 150 }).calorEspecificoJkgK, 2000);
 
     // Mistura 1:1 em massa de 20 °C e 200 °C: ∫cp dT da IAPWS dá 111,528 °C (cp constante daria 110,0;
     // Σm·cp(T)·T, 113,2). O h da IAPWS a pressões diferentes daria 111,62, porque inclui o trabalho v·ΔP.
@@ -1349,7 +1365,7 @@ test('cp(T): bordas da faixa, cp digitado reancorado, mistura água + glicol e c
     const fria = cloneFluido(editada, { temperatura: 25 });
     approx(fria.calorEspecificoJkgK, 4000 * calculateSpecificHeatAtTemp(agua, 25) / calculateSpecificHeatAtTemp(agua, 80), 1e-9);
 
-    // Água quente + glicol (cp constante): a entalpia total se conserva.
+    // Água quente + glicol (cp linear da MEGlobal): a entalpia total se conserva.
     const quente = createFluidoFromProperties({ temperatura: 90 });
     const { FLUID_PRESETS } = await import('../js/application/config/FluidPresets.js');
     const glicol = createFluidoFromProperties({ ...FLUID_PRESETS.glicol_30, temperatura: 10 });
@@ -1375,6 +1391,7 @@ test('cp(T): bordas da faixa, cp digitado reancorado, mistura água + glicol e c
 
 test('PSV ideal do vaso fechado: segura o gás no set, alivia o excedente com massa fechando e fecha quando a rede puxa', () => {
     const engine = createEngine();
+    engine.setUsarTanqueReal(true); // colchão de gás: toggle "Tanque real" ligado
     const fonte = new FonteLogica('F-psv', 'F', 0, 0);
     const vaso = new TanqueLogico('T-psv', 'T', 200, 0);
     const valvula = criarValvula('V-psv', 5);
@@ -1441,4 +1458,145 @@ test('PSV ideal do vaso fechado: segura o gás no set, alivia o excedente com ma
     assert.equal(baixo.getPressaoAlivioEfetivaBar(), 3);
     assert.equal(baixo.getVolumeAlivioL(), 0);
     approx(baixo.getPressaoGasBar(), baixo.getPressaoAlivioEfetivaBar(), 1e-9, 'gás no V_set = set efetivo');
+});
+
+// Toggle "Tanque real" desligado (padrão): o vaso fechado é passante, como o tanque do DWSIM estacionário.
+function montarPlantaVasoPassante({ preCargaBar = 0.5 } = {}) {
+    const engine = createEngine();
+    const fonte = new FonteLogica('F-pass', 'F-pass', 0, 0);
+    const vaso = new TanqueLogico('T-pass', 'T-pass', 0, 0);
+    const valvula = criarValvula('V-pass', 40);
+    const dreno = new DrenoLogico('D-pass', 'D-pass', 0, 0);
+    fonte.pressaoFonteBar = 2.0;
+    fonte.vazaoMaxima = 200;
+    vaso.tipoTanque = 'fechado';
+    vaso.pressaoPreCargaBar = preCargaBar;
+    vaso.capacidadeMaxima = 1000;
+    vaso.volumeAtual = 300;
+    vaso.considerarPerdasBocais = false;
+    dreno.pressaoSaidaBar = 0;
+    [fonte, vaso, valvula, dreno].forEach((c) => engine.add(c));
+    conectar(engine, fonte, vaso, TUBO_DESPREZIVEL);
+    conectar(engine, vaso, valvula, TUBO_DESPREZIVEL);
+    conectar(engine, valvula, dreno, TUBO_DESPREZIVEL);
+    return { engine, fonte, vaso, valvula, dreno };
+}
+
+test('vaso fechado passante (Tanque real desligado): P saida = P entrada, volume constante e pre-carga sem efeito', () => {
+    const { engine, vaso, valvula } = montarPlantaVasoPassante();
+    assert.equal(engine.usarTanqueReal, false, 'O padrão segue o DWSIM');
+    assert.equal(vaso.isPassante(), true);
+    simular(engine, 300);
+
+    const esperadoLps = vazaoKvDwsimLps(cvToKv(40), 2.0, vaso.getFluidoConteudo().densidade);
+    approx(vaso.lastQin, esperadoLps, 0.01 * esperadoLps, 'A vazão é a da válvula com a fonte a 2 bar (o tanque não trava nada)');
+    approx(vaso.lastQin, vaso.lastQout, 1e-6, 'Entra = sai');
+    approx(vaso.volumeAtual, 300, 1e-9, 'Volume congelado');
+    approx(vaso.pressaoEntradaAtualBar, vaso.pressaoSaidaAtualBar, 1e-6, 'P entrada = P saida');
+    approx(valvula.pressaoEntradaAtualBar, vaso.pressaoSaidaAtualBar, 0.01, 'A válvula vê a pressão do vaso');
+
+    const outra = montarPlantaVasoPassante({ preCargaBar: 5 });
+    simular(outra.engine, 300);
+    approx(outra.vaso.lastQin, vaso.lastQin, 1e-6, 'A pré-carga não atua no passante');
+
+    // Ligado, volta o colchão de gás: com a pré-carga de 5 bar acima da fonte, o vaso não recebe nada
+    // e só esvazia pela válvula.
+    outra.engine.setUsarTanqueReal(true);
+    assert.equal(outra.vaso.isPassante(), false);
+    simular(outra.engine, 10);
+    assert.ok(outra.vaso.lastQin < 1e-6, `Com o colchão a 5 bar a fonte de 2 bar não entra: ${outra.vaso.lastQin}`);
+    assert.ok(outra.vaso.volumeAtual < 300, 'O nível passa a variar');
+});
+
+test('vaso passante nao roda o controle de nivel: a valvula fica no comando manual', () => {
+    const { engine, vaso, valvula } = montarPlantaVasoPassante();
+    valvula.setAbertura(60);
+    valvula.aberturaEfetiva = 60;
+    vaso.setpointAtivo = true;
+    vaso.setpoint = 80;
+    for (let i = 0; i < 200; i += 1) engine.tickPipeline.advance(0.1);
+    assert.equal(vaso.isValvulaControladaPorSetpoint(valvula), false, 'O PID não captura a válvula');
+    assert.equal(engine.isValvulaBloqueadaPorSetpoint(valvula), false);
+    approx(valvula.aberturaEfetiva, 60, 1e-9, 'Abertura manual preservada');
+    assert.equal(vaso.setpointAtivo, true, 'O setpoint fica guardado para o modo real');
+});
+
+test('toggle Tanque real: evento de configuracao e snapshot do workspace levam a flag', async () => {
+    const { createWorkspaceSnapshot } = await import('../js/presentation/controllers/UndoController.js');
+    const engine = createEngine();
+    const eventos = [];
+    engine.subscribe((dados) => eventos.push(dados));
+    engine.setUsarTanqueReal(true);
+    assert.equal(eventos.at(-1)?.usarTanqueReal, true);
+    assert.equal(createWorkspaceSnapshot(engine).config.usarTanqueReal, true);
+    engine.setUsarTanqueReal(false);
+    assert.equal(createWorkspaceSnapshot(engine).config.usarTanqueReal, false);
+});
+
+test('importador: TANK-1 do template sai sem perdas nos bocais e com a pre-carga do DWSIM; passante bate a vazao', async () => {
+    const arquivo = path.resolve('Testes/plantas dwsim/entrada cano valve cano saida.dwxmz');
+    const buffer = fs.readFileSync(arquivo);
+    const xml = await readDwsimFile({
+        arrayBuffer: async () => buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength)
+    });
+    const montar = (tanqueReal) => {
+        const engine = new SistemaSimulacao();
+        restoreFlowchartDocument(engine, translateDwsimToWorkspace(parseDwsimXml(xml)).workspace);
+        engine.setUsarTanqueReal(tanqueReal);
+        engine.isRunning = true;
+        for (let i = 0; i < 600; i += 1) engine.tickPipeline.advance(0.1);
+        return engine.componentes.find((c) => c.tag === 'TANK-1');
+    };
+
+    const passante = montar(false);
+    assert.equal(passante.considerarPerdasBocais, false, 'O tanque do DWSIM não tem perda nos bocais');
+    // DWSIM: 16,667 L/s e −0,526 bar manométrica no tanque (P entrada = P saída).
+    approx(passante.pressaoPreCargaBar, -0.526, 0.001, 'Pré-carga = pressão do DWSIM (vaso vazio)');
+    approx(passante.lastQout, 16.6667, 0.01 * 16.6667, 'Vazão do DWSIM no passante');
+    approx(passante.pressaoSaidaAtualBar, -0.526, 0.002, 'Pressão do DWSIM no passante');
+
+    // Tanque real com a pré-carga importada: o colchão começa em equilíbrio e o vaso não trava.
+    const real = montar(true);
+    approx(real.lastQout, 16.6667, 0.01 * 16.6667, 'Vazão do DWSIM com o colchão');
+});
+
+// Passo 9h: presets com fonte verificável para todas as propriedades.
+test('presets de oleo ISO VG 32 e etilenoglicol 30% batem com as fontes (Shell TDS, Cragoe/NBS MP 97, MEGlobal)', async () => {
+    const { FLUID_PRESETS } = await import('../js/application/config/FluidPresets.js');
+    const { calculateSpecificHeatAtTemp, cloneFluido } = await import('../js/domain/components/Fluido.js');
+    const oleo = createFluidoFromProperties({ ...FLUID_PRESETS.oleo_leve });
+    const nuCst = (t) => {
+        const f = cloneFluido(oleo, { temperatura: t });
+        return (f.viscosidadeDinamicaPaS / f.densidade) * 1e6;
+    };
+    // Shell Tellus S2 MX 32, ficha v4.1: ρ15 = 0,854 kg/L; ν = 340 / 32 / 5,4 cSt a 0 / 40 / 100 °C.
+    approx(cloneFluido(oleo, { temperatura: 15 }).densidade, 854, 0.05, 'ρ15 da ficha');
+    approx(nuCst(40), 32, 0.01, 'ν a 40 °C');
+    approx(nuCst(100), 5.4, 0.005, 'ν a 100 °C');
+    approx(nuCst(0), 340, 0.02 * 340, 'ν a 0 °C (Walther prevê 336)');
+    // Cragoe (NBS MP 97, Tab. 20): cp = (0,403 + 0,00081 t)/√d cal/(g °C), 1 cal = 4,183 J.
+    approx(calculateSpecificHeatAtTemp(oleo, 80), ((0.403 + 0.00081 * 80) / Math.sqrt(0.854)) * 4183, 0.5, 'cp a 80 °C');
+
+    const glicol = createFluidoFromProperties({ ...FLUID_PRESETS.glicol_30 });
+    // MEGlobal (2013), x = 30% em massa: Fig. 7 (μ), Fig. 17 (densidade relativa × ρ da água a 60 °F), Fig. 8 (cp).
+    [[10, 2.8364, 1043.37], [37.78, 1.3219, 1031.19], [65.56, 0.7636, 1014.87], [93.33, 0.5044, 995.66]].forEach(([t, muCp, rho]) => {
+        const f = cloneFluido(glicol, { temperatura: t });
+        approx(f.viscosidadeDinamicaPaS * 1000, muCp, 0.002 * muCp, `μ do glicol a ${t} °C`);
+        approx(f.densidade, rho, 0.05, `ρ do glicol a ${t} °C`);
+    });
+    approx(calculateSpecificHeatAtTemp(glicol, 60), (0.89889 + 5.1554e-4 * 60) * 4186.8, 0.5, 'cp do glicol a 60 °C');
+    // Raoult sobre a água: a 1 atm abs a solução ferve perto de 103 °C (MEGlobal, Fig. 3).
+    const ebulicao = cloneFluido(glicol, { temperatura: 103.4 });
+    approx(ebulicao.pressaoVaporBar, 1.01325, 0.01, 'Pv = 1 atm perto de 103 °C');
+});
+
+test('oleo: editar so a densidade fora da temperatura de referencia nao desloca a viscosidade (reancoragem)', async () => {
+    const { FLUID_PRESETS } = await import('../js/application/config/FluidPresets.js');
+    const { cloneFluido, updateFluidoProperties } = await import('../js/domain/components/Fluido.js');
+    const quente = cloneFluido(createFluidoFromProperties({ ...FLUID_PRESETS.oleo_leve }), { temperatura: 80 });
+    const muAntes = quente.viscosidadeDinamicaPaS;
+    const editado = updateFluidoProperties(quente, { densidade: 900 });
+    assert.equal(editado.densidade, 900, 'ρ digitado vale na temperatura atual');
+    approx(editado.viscosidadeDinamicaPaS, muAntes, 1e-12, 'μ não muda ao editar só ρ');
+    assert.equal(editado.refTemperatura, 80);
 });

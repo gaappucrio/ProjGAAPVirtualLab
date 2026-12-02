@@ -158,7 +158,8 @@ const TOOLTIP_TEXTS = {
             tankLiquidColumn: 'Inclui a coluna de líquido (rho·g·h) na pressão do fundo e dos bocais. Desligado, a pressão do tanque é só a do gás no topo, como no tanque do DWSIM estacionário; um tanque aberto deixa de escoar por gravidade.',
             tankBottomPressure: 'Pressão no fundo do tanque (manométrica, salvo na unidade abs): pressão do gás no topo mais a coluna de líquido (rho·g·h).',
             tankType: 'Aberto: o topo fica à pressão atmosférica e a saída enxerga só a coluna de líquido; cheio, transborda. Fechado: um colchão de gás comprimido (lei de Boyle) pressuriza o vaso, como num tanque hidropneumático.',
-            tankPrecharge: 'Pressão do gás com o vaso vazio (manométrica, salvo na unidade abs). Ao encher, o gás é comprimido e a pressão sobe na proporção volume total / volume de gás.',
+            tankPrecharge: 'Pressão do gás com o vaso vazio (manométrica, salvo na unidade abs). Ao encher, o gás é comprimido e a pressão sobe na proporção volume total / volume de gás. Pode ser negativa (vácuo parcial), até −Patm (zero absoluto). Só atua com o toggle "Tanque real" ligado.',
+            tankPassthroughNote: 'Tanque real desligado (aba Avançado do painel geral, sem nada selecionado): o vaso fechado é passante, como no estacionário do DWSIM. A pressão de saída é a de entrada, o volume fica constante e a pré-carga, a PSV e o controle de nível não atuam.',
             tankOverflow: 'Vazão que sai pelo ladrão quando o tanque aberto está cheio; a massa continua contabilizada no balanço.',
             tankRelief: 'Válvula de segurança/alívio (PSV) ideal do vaso fechado: quando a pressão do gás atinge este ajuste, ela para de subir e o excedente sai como alívio, contabilizado no balanço. Desligada, o vaso enche até a trava hidráulica (gás no mínimo de 2%) e passa a ver a pressão da rede.',
             tankReliefFlow: 'Vazão que sai pela válvula de alívio (PSV) do vaso fechado; a massa continua contabilizada no balanço.',
@@ -329,7 +330,8 @@ const TOOLTIP_TEXTS = {
             tankLiquidColumn: 'Includes the liquid column (rho·g·h) in the bottom and nozzle pressures. When off, the tank pressure is only the gas pressure at the top, like the DWSIM steady-state tank; an open tank no longer drains by gravity.',
             tankBottomPressure: 'Pressure at the tank bottom (gauge, except in the abs unit): gas pressure at the top plus the liquid column (rho·g·h).',
             tankType: "Open: the top is at atmospheric pressure and the outlet only sees the liquid column; when full, it overflows. Closed: a compressed gas cushion (Boyle's law) pressurizes the vessel, like a hydropneumatic tank.",
-            tankPrecharge: 'Gas pressure with the vessel empty (gauge, except in the abs unit). As it fills, the gas is compressed and the pressure rises in proportion to total volume / gas volume.',
+            tankPrecharge: 'Gas pressure with the vessel empty (gauge, except in the abs unit). As it fills, the gas is compressed and the pressure rises in proportion to total volume / gas volume. It can be negative (partial vacuum), down to −Patm (absolute zero). Only acts with the "Real tank" toggle on.',
+            tankPassthroughNote: 'Real tank off (Advanced tab of the general panel, with nothing selected): the closed vessel is a pass-through, as in DWSIM steady state. Outlet pressure equals inlet pressure, the volume stays constant and the pre-charge, PSV and level control do not act.',
             tankOverflow: 'Flow leaving through the overflow when the open tank is full; the mass is still accounted for in the balance.',
             tankRelief: 'Ideal pressure safety/relief valve (PSV) of the closed vessel: when the gas pressure reaches this setting it stops rising and the excess leaves as relief, accounted for in the balance. When off, the vessel fills up to the hydraulic lock (gas at the 2% minimum) and then sees the network pressure.',
             tankReliefFlow: 'Flow leaving through the closed vessel relief valve (PSV); the mass is still accounted for in the balance.',
@@ -370,6 +372,10 @@ const TEXTS = {
             importDwsimElevationIgnored: ({ pipes = '?', elevationM = 0, headBar = 0 } = {}) => `⚠ Cano ${pipes}: no DWSIM este trecho ${elevationM > 0 ? 'sobe' : 'desce'} ${Math.abs(elevationM).toFixed(2)} m. O comprimento e os acessórios foram importados, mas o desnível não: a pressão depois dele fica ~${headBar.toFixed(3)} bar (água) ${elevationM > 0 ? 'mais alta' : 'mais baixa'} que no DWSIM.`,
             importDwsimElevationHint: 'Para reproduzir o desnível, ligue a Altura Relativa e reposicione os componentes na vertical (80 px = 1 m). Não ligue a Altura Relativa sem reposicionar: as posições vieram do desenho do DWSIM, não das elevações reais.',
             relativeHeight: 'Altura relativa',
+            physicalModel: 'Modelo físico',
+            physicalModelDescription: 'Opções de modelagem física do simulador. Desligadas, seguem o padrão do DWSIM; ligadas, usam a variante mais próxima de uma bancada real.',
+            realTank: 'Tanque real (colchão de gás)',
+            realTankTitle: 'Só afeta o tanque fechado (o aberto não muda). Desligado (padrão do DWSIM): o tanque fechado é passante, como no estacionário do DWSIM: a pressão de saída é a de entrada, o volume fica constante e a pré-carga, a PSV e o controle de nível não atuam. Ligado: vaso com colchão de gás (Boyle) a partir da pré-carga, com PSV e nível variável.',
             transientState: 'Regime transiente',
             overflowState: ({ items }) => `⚠ Perda de massa · ${items}`,
             overflowItem: ({ tag, flow }) => `${tag} transborda ${flow}`,
@@ -528,6 +534,10 @@ const TEXTS = {
             importDwsimElevationIgnored: ({ pipes = '?', elevationM = 0, headBar = 0 } = {}) => `⚠ Pipe ${pipes}: in DWSIM this section ${elevationM > 0 ? 'rises' : 'drops'} ${Math.abs(elevationM).toFixed(2)} m. Length and fittings were imported, but not the elevation: the pressure after it will be ~${headBar.toFixed(3)} bar (water) ${elevationM > 0 ? 'higher' : 'lower'} than in DWSIM.`,
             importDwsimElevationHint: 'To reproduce the elevation, turn on Relative Height and reposition the components vertically (80 px = 1 m). Do not turn on Relative Height without repositioning: the positions came from the DWSIM drawing, not from the real elevations.',
             relativeHeight: 'Relative height',
+            physicalModel: 'Physical model',
+            physicalModelDescription: 'Physical modeling options of the simulator. Off, they follow the DWSIM default; on, they use the variant closest to a real lab bench.',
+            realTank: 'Real tank (gas cushion)',
+            realTankTitle: 'Only affects the closed tank (the open one is unchanged). Off (DWSIM default): the closed tank is a pass-through, as in DWSIM steady state: outlet pressure equals inlet pressure, the volume stays constant and the pre-charge, PSV and level control do not act. On: vessel with a gas cushion (Boyle) from the pre-charge, with PSV and variable level.',
             transientState: 'Transient state',
             overflowState: ({ items }) => `⚠ Mass loss · ${items}`,
             overflowItem: ({ tag, flow }) => `${tag} overflows ${flow}`,
@@ -794,6 +804,8 @@ const LEGACY_PT_TO_EN = {
     'Água': 'Water',
     'Óleo leve': 'Light oil',
     'Glicol 30%': 'Glycol 30%',
+    'Óleo ISO VG 32': 'ISO VG 32 oil',
+    'Etilenoglicol 30%': 'Ethylene glycol 30%',
     'Pressão de alimentação': 'Feed pressure',
     'Vazão máxima': 'Maximum flow',
     'Modo da pressão': 'Pressure mode',
@@ -1075,7 +1087,9 @@ const LEGACY_PT_TO_EN = {
 const FLUID_NAME_VARIANTS = {
     'Água': ['Água', 'Water'],
     'Óleo leve': ['Óleo leve', 'Light oil'],
-    'Glicol 30%': ['Glicol 30%', 'Glycol 30%']
+    'Glicol 30%': ['Glicol 30%', 'Glycol 30%'],
+    'Óleo ISO VG 32': ['Óleo ISO VG 32', 'ISO VG 32 oil'],
+    'Etilenoglicol 30%': ['Etilenoglicol 30%', 'Ethylene glycol 30%']
 };
 
 let currentLanguage = readStoredLanguage();

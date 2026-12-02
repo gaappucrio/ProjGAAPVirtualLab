@@ -40,11 +40,102 @@ export function getFluidFamily(name) {
     return FLUID_FAMILY.CUSTOM;
 }
 
+// Estados de referência a 25 °C. Óleo e glicol (passo 9h) têm fonte verificável para todas as
+// propriedades; ver OIL_* e GLYCOL_* abaixo e o REFACTORING_SUMMARY.
 const PRESET_REFERENCE_STATES = Object.freeze({
     [FLUID_FAMILY.WATER]: Object.freeze({ temp: 25, density: 997, vaporPressure: 0.0317, viscosity: 0.00089, specificHeat: 4182 }),
-    [FLUID_FAMILY.OIL]: Object.freeze({ temp: 25, density: 860, vaporPressure: 0.003, viscosity: 0.035, specificHeat: 2000 }),
-    [FLUID_FAMILY.GLYCOL]: Object.freeze({ temp: 25, density: 1045, vaporPressure: 0.02, viscosity: 0.0035, specificHeat: 3800 })
+    [FLUID_FAMILY.OIL]: Object.freeze({ temp: 25, density: 847.07, vaporPressure: 0.0001, viscosity: 0.05542, specificHeat: 1915.8 }),
+    [FLUID_FAMILY.GLYCOL]: Object.freeze({ temp: 25, density: 1036.79, vaporPressure: 0.028193, viscosity: 0.0018452, specificHeat: 3817.4 })
 });
+
+// ---- Óleo mineral (família OIL). Referência: Shell Tellus S2 MX 32 (ISO VG 32), ficha técnica v4.1 (2016):
+// ρ15 = 0,854 kg/L; ν = 340 / 32 / 5,4 cSt a 0 / 40 / 100 °C. ----
+// Viscosidade cinemática pela equação de Walther (ASTM D341), log log(ν + 0,7) = A − B·log T(K), com a
+// inclinação B dos pontos de 40 e 100 °C; ela prevê 336 cSt a 0 °C (ficha: 340). A ancora a referência.
+const OIL_WALTHER_SLOPE_B = 3.74658;
+const OIL_WALTHER_MIN_CST = 0.35;
+// Expansão térmica e cp: C. S. Cragoe, Thermal Properties of Petroleum Products, NBS Misc. Publ. 97 (1929),
+// Tabela 20, forma métrica (d = massa específica a 15 °C em g/mL, t em °C):
+//   V(t)/V15 = 1 + A(t − 15) + B(t − 15)²,  log(A·10⁵) = 1,09 + 0,70/d,  log(B·10⁸) = 2,10/d − 0,69  (±5%)
+//   cp = (0,403 + 0,00081·t)/√d cal/(g·°C)  (±5%, d de 0,72 a 0,96, 0 a 400 °C)
+const OIL_CP_A = 0.403;
+const OIL_CP_B = 0.00081;
+// Pv do óleo mineral: a ficha não informa (ponto de fulgor 220 °C); a referência fica no piso numérico de
+// 1e-4 bar a 25 °C e a variação com T segue o Clausius genérico da família (sem fonte, desprezível).
+
+// ---- Etilenoglicol 30% em massa (família GLYCOL). Referência: MEGlobal, Ethylene Glycol Product Guide (2013).
+// Figura 7 (log10 μ = A − B/(x + C)) e Figura 17 (densidade relativa T/60 °F = A + Bx + Cx²) avaliadas
+// em x = 30; interpolação linear em T (densidade) e em 1/T (log μ), ancorada na referência. ----
+const GLYCOL_LOG10_MU_CP = Object.freeze([
+    [-12.22, 0.88090], [-1.11, 0.64125], [10.00, 0.45277], [37.78, 0.12119],
+    [65.56, -0.11711], [93.33, -0.29723], [121.11, -0.43793]
+]);
+const GLYCOL_SPECIFIC_GRAVITY = Object.freeze([
+    [-17.78, 1.04820], [10.00, 1.04440], [37.78, 1.03220], [65.56, 1.01587], [93.33, 0.99664], [121.11, 0.97350]
+]);
+// Figura 8: cp = 0,89889 + 5,1554e-4·T Btu/(lb·°F), T em °C. A Pv segue a lei de Raoult sobre a água
+// (x_água = 0,889 a 30%): Pv(T) = Pv,ref·Psat(T)/Psat(Tref). Conferido na própria fonte: a razão das Antoine
+// de 50% e 0% a 25 °C é 0,776 e a fração molar de água a 50% é 0,775.
+const GLYCOL_CP_A = 0.89889;
+const GLYCOL_CP_B = 5.1554e-4;
+
+// Interpolação linear por partes em x (extrapola com o segmento da borda).
+function interpolateTable(table, xValue, xOf = (row) => row[0]) {
+    const n = table.length;
+    let i = 0;
+    while (i < n - 2 && xValue > xOf(table[i + 1])) i += 1;
+    const [a, b] = [table[i], table[i + 1]];
+    const xa = xOf(a);
+    const xb = xOf(b);
+    return a[1] + ((b[1] - a[1]) * (xValue - xa)) / (xb - xa);
+}
+
+// Em −1/T (K), crescente com T, para a interpolação linear em 1/T.
+const GLYCOL_LOG10_MU_BY_INV_T = Object.freeze(GLYCOL_LOG10_MU_CP.map(([t, value]) => [-1 / (t + 273.15), value]));
+
+function glycolLog10ViscosityCp(T) {
+    const Tk = Math.max(1, (Number(T) || 0) + 273.15);
+    return interpolateTable(GLYCOL_LOG10_MU_BY_INV_T, -1 / Tk);
+}
+
+// Extrapolada linearmente fora de −18 a 121 °C; o piso evita razão nula ou negativa em T absurdo.
+function glycolSpecificGravity(T) {
+    return Math.max(0.1, interpolateTable(GLYCOL_SPECIFIC_GRAVITY, Number(T) || 0));
+}
+
+// Volume relativo V(t)/V15 do óleo pela Tabela 20 de Cragoe; d15 em g/mL.
+function oilRelativeVolume(T, d15) {
+    const d = Math.min(1.2, Math.max(0.5, d15));
+    const A = Math.pow(10, 1.09 + (0.70 / d)) * 1e-5;
+    const B = Math.pow(10, (2.10 / d) - 0.69) * 1e-8;
+    const dt = (Number(T) || 0) - 15;
+    return 1 + (A * dt) + (B * dt * dt);
+}
+
+// Densidade do óleo em T a partir da referência (ρref em Tref): ρ15 = ρref·V(Tref; d15), ρ(T) = ρ15/V(T; d15).
+// Os coeficientes dependem do próprio d15, então ele sai por ponto fixo: assim ρ15 não depende da
+// temperatura em que a referência foi gravada (ida e volta 25 → 80 → 25 °C devolve o mesmo ρ).
+function oilDensityAtTemp(refDensity, refT, T) {
+    // Na própria referência o valor é o digitado, exato (sem o resíduo de ponto flutuante do ponto fixo).
+    if (Number(T) === Number(refT)) return refDensity;
+    let rho15 = refDensity;
+    for (let i = 0; i < 50; i += 1) {
+        const next = refDensity * oilRelativeVolume(refT, rho15 / 1000);
+        if (Math.abs(next - rho15) < 1e-12 * next) {
+            rho15 = next;
+            break;
+        }
+        rho15 = next;
+    }
+    return rho15 / oilRelativeVolume(T, rho15 / 1000);
+}
+
+// Formato linear do cp por família (cp ∝ a + b·T); null = cp constante.
+function getLinearCpShape(family) {
+    if (family === FLUID_FAMILY.OIL) return { a: OIL_CP_A, b: OIL_CP_B };
+    if (family === FLUID_FAMILY.GLYCOL) return { a: GLYCOL_CP_A, b: GLYCOL_CP_B };
+    return null;
+}
 
 // cp da água líquida (J/(kg·K)): polinômio de grau 7 em x = T/100 (T em °C) ajustado à IAPWS-IF97
 // (região 1, a 1 atm até 99 °C e logo acima da saturação acima disso), de 0 a 250 °C, com erro
@@ -136,17 +227,22 @@ function getMassWeightedComponents(fluido) {
 
 /**
  * cp (J/(kg·K)) do fluido na temperatura T (°C). A água segue a IAPWS-IF97 ancorada no cp de
- * referência: cp(T) = cp_ref · F(T)/F(T_ref). Óleo, glicol e fluidos personalizados têm cp constante
- * (sem referência validável no projeto). Misturas: média ponderada pela massa (mistura ideal).
+ * referência: cp(T) = cp_ref · F(T)/F(T_ref). Óleo (Cragoe) e glicol 30% (MEGlobal) têm cp linear em T,
+ * ancorado do mesmo modo; fluidos personalizados, cp constante. Misturas: média ponderada pela massa.
  */
-export function calculateSpecificHeatAtTemp(fluido, T) {
+export function calculateSpecificHeatAtTemp(fluido, temperature) {
+    const T = Number(temperature) || 0;
     const components = getMassWeightedComponents(fluido);
     const totalMass = components.reduce((sum, component) => sum + component.massWeight, 0);
     if (!(totalMass > 0)) return getFluidRefSpecificHeat(fluido);
     const weighted = components.reduce((sum, { family, ref, massWeight }) => {
-        const cp = family === FLUID_FAMILY.WATER
-            ? ref.specificHeat * (getWaterSpecificHeat(T) / getWaterSpecificHeat(ref.temp))
-            : ref.specificHeat;
+        const shape = getLinearCpShape(family);
+        let cp = ref.specificHeat;
+        if (family === FLUID_FAMILY.WATER) {
+            cp = ref.specificHeat * (getWaterSpecificHeat(T) / getWaterSpecificHeat(ref.temp));
+        } else if (shape) {
+            cp = ref.specificHeat * ((shape.a + (shape.b * T)) / (shape.a + (shape.b * ref.temp)));
+        }
         return sum + (massWeight * cp);
     }, 0);
     return weighted / totalMass;
@@ -162,9 +258,13 @@ export function calculateSensibleEnthalpyJkg(fluido, T) {
     const t = Number(T) || 0;
     if (!(totalMass > 0)) return getFluidRefSpecificHeat(fluido) * t;
     const weighted = components.reduce((sum, { family, ref, massWeight }) => {
-        const h = family === FLUID_FAMILY.WATER
-            ? (ref.specificHeat / getWaterSpecificHeat(ref.temp)) * getWaterSensibleEnthalpy(t)
-            : ref.specificHeat * t;
+        const shape = getLinearCpShape(family);
+        let h = ref.specificHeat * t;
+        if (family === FLUID_FAMILY.WATER) {
+            h = (ref.specificHeat / getWaterSpecificHeat(ref.temp)) * getWaterSensibleEnthalpy(t);
+        } else if (shape) {
+            h = (ref.specificHeat / (shape.a + (shape.b * ref.temp))) * ((shape.a * t) + (shape.b * t * t / 2));
+        }
         return sum + (massWeight * h);
     }, 0);
     return weighted / totalMass;
@@ -208,10 +308,10 @@ function calculateDensityAtTemp(fluido, T) {
                 break;
             }
             case FLUID_FAMILY.OIL:
-                compDensity = refDensity * (1 - 0.00086 * (T - refT));
+                compDensity = oilDensityAtTemp(refDensity, refT, T);
                 break;
             case FLUID_FAMILY.GLYCOL:
-                compDensity = refDensity * (1 - 0.00045 * (T - refT));
+                compDensity = refDensity * (glycolSpecificGravity(T) / glycolSpecificGravity(refT));
                 break;
             default:
                 compDensity = refDensity * (1 - 0.0005 * (T - refT));
@@ -247,11 +347,27 @@ function calculateViscosityAtTemp(fluido, T) {
                 compVisc = refVisc * Math.pow(10, expT - expRef);
                 break;
             }
-            case FLUID_FAMILY.OIL:
-                compVisc = refVisc * Math.exp(3645.4 * ((1 / Tk) - (1 / refTk)));
+            case FLUID_FAMILY.OIL: {
+                // Walther (ASTM D341) na viscosidade cinemática, ancorada na referência; μ = ν·ρ(T).
+                const refRho = Math.max(1, ref.density);
+                const refNuCst = (refVisc / refRho) * 1e6;
+                if (Tk === refTk) {
+                    compVisc = refVisc;
+                } else if (refNuCst > OIL_WALTHER_MIN_CST) {
+                    const anchor = Math.log10(Math.log10(refNuCst + 0.7)) + (OIL_WALTHER_SLOPE_B * Math.log10(refTk));
+                    const nuCst = Math.pow(10, Math.pow(10, anchor - (OIL_WALTHER_SLOPE_B * Math.log10(Tk)))) - 0.7;
+                    // Criogênico extremo via API transbordaria para Infinity; fica no teto do clamp de μ.
+                    compVisc = Number.isFinite(nuCst)
+                        ? Math.max(0, nuCst) * 1e-6 * oilDensityAtTemp(refRho, refT, T)
+                        : 1e3;
+                } else {
+                    // Óleo personalizado fino demais para Walther (ν ≤ 0,35 cSt): Arrhenius como antes.
+                    compVisc = refVisc * Math.exp(3645.4 * ((1 / Tk) - (1 / refTk)));
+                }
                 break;
+            }
             case FLUID_FAMILY.GLYCOL:
-                compVisc = refVisc * Math.exp(2190 * ((1 / Tk) - (1 / refTk)));
+                compVisc = refVisc * Math.pow(10, glycolLog10ViscosityCp(T) - glycolLog10ViscosityCp(refT));
                 break;
             default:
                 compVisc = refVisc * Math.exp(2500 * ((1 / Tk) - (1 / refTk)));
@@ -295,7 +411,7 @@ function waterSaturationPressureBar(Tk) {
  * 2. Água: equação de saturação da IAPWS-IF97 (região 4), ancorada no Pvap de referência:
  *    Pvap(T) = Pvap,ref · Psat(T) / Psat(Tref).
  * 3. Óleos: Relação empírica tipo Clausius-Clapeyron base 10 (ΔHvap/R*ln(10) ≈ 2033.7, baixa volatilidade).
- * 4. Glicol: Modelo substituto com constantes de Antoine adaptadas ao Pvap de referência.
+ * 4. Glicol (solução aquosa): lei de Raoult sobre a água, Pvap(T) = Pvap,ref · Psat(T) / Psat(Tref).
  * 5. Outros fluidos: Equação de Clausius-Clapeyron integrada com -ΔHvap/R ≈ -4000 K (padrão Trouton).
  */
 function calculateVaporPressureAtTemp(fluido, T) {
@@ -327,18 +443,16 @@ function calculateVaporPressureAtTemp(fluido, T) {
                 compVap = refVap * (waterSaturationPressureBar(Tk) / waterSaturationPressureBar(refTk));
                 break;
             case FLUID_FAMILY.OIL:
-                // Correlação tipo Clausius-Clapeyron na base 10 para hidrocarbonetos/óleos de baixa volatilidade:
-                // O fator 2033.7 corresponde a ΔHvap / (R * ln(10)), implicando ΔHvap ≈ 39 kJ/mol.
+                // Clausius-Clapeyron na base 10 (o fator 2033.7 corresponde a ΔHvap / (R * ln(10)),
+                // ΔHvap ≈ 39 kJ/mol). Sem fonte para o óleo do preset, cuja Pv parte do piso de 1e-4 bar
+                // a 25 °C e fica desprezível na faixa da UI (~0,002 bar a 100 °C). Manter constante no piso
+                // travava a Pv de um óleo personalizado depois de uma reancoragem a frio.
                 compVap = refVap * Math.pow(10, 2033.7 * ((1 / refTk) - (1 / Tk)));
                 break;
-            case FLUID_FAMILY.GLYCOL: {
-                // Modelo substituto simplificado para soluções glicoladas utilizando a inclinação de Antoine
-                // acoplada à pressão de vapor de referência do glicol (Pref = 0.02 bar a 25 °C).
-                const expRef = 1730.63 / Math.max(10, refT + 233.426);
-                const expT = 1730.63 / Math.max(10, safeT + 233.426);
-                compVap = refVap * Math.pow(10, expRef - expT);
+            case FLUID_FAMILY.GLYCOL:
+                // Raoult sobre a água (a Pv do etilenoglicol puro é ~1/500 da da água a 20 °C, MEGlobal Tab. 2).
+                compVap = refVap * (waterSaturationPressureBar(Tk) / waterSaturationPressureBar(refTk));
                 break;
-            }
             default:
                 // Clausius-Clapeyron genérico na base e para fluidos não tabelados:
                 // Assume -ΔHvap / R ≈ -4000 K (entalpia de vaporização média de ~33.2 kJ/mol).
@@ -437,6 +551,22 @@ export function updateFluidoProperties(fluido, dados = {}) {
     const hasExplicitCp = dados.calorEspecificoJkgK !== undefined;
 
     if (hasExplicitDensity || hasExplicitVisc || hasExplicitVapor || hasExplicitCp) {
+        // Reancora as propriedades não informadas na temperatura em que o valor explícito vale; sem
+        // isso, editar só a densidade a 90 °C deixaria μ e Pv de 25 °C presos à referência de 90 °C.
+        // Sem temperatura no pedido, vale a atual: o painel só envia o campo editado, e ρ digitado
+        // a 80 °C não pode virar a referência de 25 °C (a edição seguinte mudaria ρ sozinho).
+        // Os valores reancorados saem todos do estado ANTES de qualquer ref* mudar: a μ do óleo
+        // (Walther em ν = μ/ρ) lê a ρ de referência, e misturar ρ nova com Tref antiga deslocava μ.
+        const reancorar = dados.refTemperatura === undefined;
+        const novaRefTemperatura = hasExplicitTemp
+            ? Number(dados.temperatura)
+            : (fluido.temperatura ?? DEFAULT_FLUID_TEMPERATURE);
+        const reancorados = reancorar ? {
+            densidade: calculateDensityAtTemp(fluido, novaRefTemperatura),
+            viscosidade: calculateViscosityAtTemp(fluido, novaRefTemperatura),
+            pressaoVapor: calculateVaporPressureAtTemp(fluido, novaRefTemperatura),
+            calorEspecifico: calculateSpecificHeatAtTemp(fluido, novaRefTemperatura)
+        } : null;
         if (hasExplicitDensity && dados.refDensidade === undefined) {
             fluido.refDensidade = positiveNumber(dados.densidade, DEFAULT_FLUID_DENSITY, 1);
         }
@@ -449,25 +579,18 @@ export function updateFluidoProperties(fluido, dados = {}) {
         if (hasExplicitCp && dados.refCalorEspecificoJkgK === undefined) {
             fluido.refCalorEspecificoJkgK = positiveNumber(dados.calorEspecificoJkgK, DEFAULT_FLUID_SPECIFIC_HEAT_JKGK, 1);
         }
-        if (dados.refTemperatura === undefined) {
-            // Reancora as propriedades não informadas na temperatura em que o valor explícito vale; sem
-            // isso, editar só a densidade a 90 °C deixaria μ e Pv de 25 °C presos à referência de 90 °C.
-            // Sem temperatura no pedido, vale a atual: o painel só envia o campo editado, e ρ digitado
-            // a 80 °C não pode virar a referência de 25 °C (a edição seguinte mudaria ρ sozinho).
-            const novaRefTemperatura = hasExplicitTemp
-                ? Number(dados.temperatura)
-                : (fluido.temperatura ?? DEFAULT_FLUID_TEMPERATURE);
+        if (reancorar) {
             if (!hasExplicitDensity && dados.refDensidade === undefined) {
-                fluido.refDensidade = calculateDensityAtTemp(fluido, novaRefTemperatura);
+                fluido.refDensidade = reancorados.densidade;
             }
             if (!hasExplicitVisc && dados.refViscosidadeDinamicaPaS === undefined) {
-                fluido.refViscosidadeDinamicaPaS = calculateViscosityAtTemp(fluido, novaRefTemperatura);
+                fluido.refViscosidadeDinamicaPaS = reancorados.viscosidade;
             }
             if (!hasExplicitVapor && dados.refPressaoVaporBar === undefined) {
-                fluido.refPressaoVaporBar = calculateVaporPressureAtTemp(fluido, novaRefTemperatura);
+                fluido.refPressaoVaporBar = reancorados.pressaoVapor;
             }
             if (!hasExplicitCp && dados.refCalorEspecificoJkgK === undefined) {
-                fluido.refCalorEspecificoJkgK = calculateSpecificHeatAtTemp(fluido, novaRefTemperatura);
+                fluido.refCalorEspecificoJkgK = reancorados.calorEspecifico;
             }
             fluido.refTemperatura = novaRefTemperatura;
         }

@@ -437,7 +437,7 @@ test('mistura de fluidos pondera densidade e viscosidade por contribuicao', () =
     approx(mistura.densidade, densidadeEsperada, 1e-9, 'densidade da mistura');
     approx(mistura.viscosidadeDinamicaPaS, viscosidadeEsperada, 1e-12, 'viscosidade logaritmica da mistura');
     approx(mistura.composicao['Água'], 2 / 3, 1e-12, 'fracao de agua na mistura');
-    approx(mistura.composicao['Óleo leve'], 1 / 3, 1e-12, 'fracao de oleo leve na mistura');
+    approx(mistura.composicao[FLUID_PRESETS.oleo_leve.nome], 1 / 3, 1e-12, 'fracao de oleo na mistura');
 });
 
 test('mistura de fluidos conserva energia sensivel ao calcular temperatura', () => {

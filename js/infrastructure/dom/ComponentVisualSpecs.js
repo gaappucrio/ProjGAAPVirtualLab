@@ -353,7 +353,8 @@ const TANK_COMPONENT_VISUAL = {
         const atualizarLinhaSetpoint = () => {
             const spFrac = logica.setpoint / 100;
             const spY = 240 - (spFrac * 240);
-            const vis = logica.setpointAtivo ? '1' : '0';
+            // Vaso passante (toggle "Tanque real" desligado): o nível não varia e o controle não atua.
+            const vis = (logica.isControleNivelAtuante?.() ?? logica.setpointAtivo) ? '1' : '0';
             visual.querySelector(`#sp-line-${id}`).setAttribute('y1', spY);
             visual.querySelector(`#sp-line-${id}`).setAttribute('y2', spY);
             visual.querySelector(`#sp-line-${id}`).setAttribute('opacity', vis);
@@ -385,7 +386,10 @@ const TANK_COMPONENT_VISUAL = {
         });
 
         subscribeVisual(visual, ENGINE, (dados) => {
-            if (dados.tipo === ENGINE_EVENTS.SIMULATION_CONFIG) atualizarElevacoes();
+            if (dados.tipo === ENGINE_EVENTS.SIMULATION_CONFIG) {
+                atualizarElevacoes();
+                atualizarLinhaSetpoint();
+            }
             if (dados.tipo === ENGINE_EVENTS.MOTOR_STATE) atualizarFluxoEntrada(dados.rodando ? logica.lastQin : 0);
         });
 

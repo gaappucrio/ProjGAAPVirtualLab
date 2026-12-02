@@ -107,6 +107,7 @@ function loadWorkspaceIntoEngine(engine, workspace) {
     if (engine.isRunning) engine.stop();
     engine.clear();
     engine.setUsarAlturaRelativa?.(workspace.config?.usarAlturaRelativa === true);
+    engine.setUsarTanqueReal?.(workspace.config?.usarTanqueReal === true);
 
     const componentsById = new Map();
 

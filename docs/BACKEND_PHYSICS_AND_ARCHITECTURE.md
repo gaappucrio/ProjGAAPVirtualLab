@@ -308,6 +308,8 @@ O tanque é um nó de pressão imposta no solver global — ele **desacopla** a 
 
 Os $z$ só valem com altura relativa ligada; sem ela, a saída vê $\rho g h$ inteiro e a entrada vê só $P_{\text{gás}}$ (descarga acima do nível).
 
+A coluna "Vaso fechado" vale com o toggle global **"Tanque real (colchão de gás)"** ligado (`usarTanqueReal`, aba Avançado do painel geral). Desligado (padrão, como o DWSIM estacionário), o vaso fechado é **passante** (`TanqueLogico.isPassante()`): não é fronteira de pressão; os bocais são nós livres ligados pelo ramo `tank-passthrough` de valor nulo ($P_{\text{saída}} = P_{\text{entrada}}$), o volume fica congelado e a pré-carga, a PSV e o controle de nível não atuam.
+
 O colchão de gás do vaso fechado segue Boyle isotérmico a partir da pré-carga com o vaso vazio (`pressaoPreCargaBar`):
 
 $$P_{\text{gás,abs}} = (P_{\text{pré}} + P_{\text{atm}}) \cdot \frac{V_{\text{total}}}{\max(0{,}02 \, V_{\text{total}}, \; V_{\text{total}} - V_{\text{líquido}})}$$

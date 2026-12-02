@@ -74,6 +74,7 @@ export function setupNetworkDiagnosticsController({ engine } = {}) {
         if ([
             ENGINE_EVENTS.SELECTION,
             ENGINE_EVENTS.PANEL_UPDATE,
+            ENGINE_EVENTS.SIMULATION_CONFIG,
             ENGINE_EVENTS.CONNECTION_COMMITTED,
             ENGINE_EVENTS.CONNECTION_REMOVED
         ].includes(event.tipo)) {

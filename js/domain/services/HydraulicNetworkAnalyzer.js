@@ -19,7 +19,8 @@ function createEmptyIsland() {
 function isPressureBoundary(component) {
     return component instanceof FonteLogica
         || component instanceof DrenoLogico
-        || component instanceof TanqueLogico;
+        // Vaso fechado passante (toggle "Tanque real" desligado) não fixa pressão: é um nó de passagem.
+        || (component instanceof TanqueLogico && !component.isPassante?.());
 }
 
 function isActivePump(component) {

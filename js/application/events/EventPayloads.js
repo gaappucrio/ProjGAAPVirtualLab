@@ -14,9 +14,10 @@ export const EngineEventPayloads = Object.freeze({
         tipo: ENGINE_EVENTS.MOTOR_STATE,
         rodando
     }),
-    simulationConfig: (usarAlturaRelativa) => ({
+    simulationConfig: (usarAlturaRelativa, usarTanqueReal = false) => ({
         tipo: ENGINE_EVENTS.SIMULATION_CONFIG,
-        usarAlturaRelativa
+        usarAlturaRelativa,
+        usarTanqueReal
     }),
     panelUpdate: (dt = 0) => ({
         tipo: ENGINE_EVENTS.PANEL_UPDATE,

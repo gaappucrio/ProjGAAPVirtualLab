@@ -430,7 +430,8 @@ export function updateTankControlAvailabilityUI(component) {
             : (diagnostico.podeAtivar ? (isDark ? '#1d2a35' : '#f9fbfb') : (isDark ? '#332613' : '#fff8ee'));
     }
 
-    const mostrarParametrosPid = component.setpointAtivo ? 'block' : 'none';
+    // Vaso passante: o setpoint fica guardado, mas o controle não atua; a sintonia some com o grupo.
+    const mostrarParametrosPid = (component.isControleNivelAtuante?.() ?? component.setpointAtivo) ? 'block' : 'none';
     if (kpGroup) kpGroup.style.display = mostrarParametrosPid;
     if (kiGroup) kiGroup.style.display = mostrarParametrosPid;
     if (kdGroup) kdGroup.style.display = mostrarParametrosPid;

@@ -660,6 +660,20 @@ function pumpStreamFlowM3s(gObj, simObjects) {
     return null;
 }
 
+// Pressão absoluta (Pa) da corrente de entrada (ou, na falta, de saída) do tanque. No estacionário do
+// DWSIM o tanque é passante, então é a pressão do vaso.
+function tankStreamPressurePa(gObj, simObjects) {
+    if (!gObj || !simObjects) return null;
+    const names = [...(gObj.inputs || []).map((c) => c.sourceName), ...(gObj.outputs || []).map((c) => c.targetName)];
+    for (const name of names) {
+        const element = simObjects.get(name)?.element;
+        if (!element) continue;
+        const pressurePa = streamPressurePa(element);
+        if (Number.isFinite(pressurePa) && pressurePa > 0) return pressurePa;
+    }
+    return null;
+}
+
 function pumpParameters(simEl, streamFlowM3s = null) {
     // DWSIM: Pressão em Pa, vazão em m³/s.
     // GAAP:  Pressão em bar, vazão em L/s.
@@ -954,7 +968,7 @@ function findTankControlInfo(tankName, tankTag, simObjects) {
     return null;
 }
 
-function tankParameters(simEl, tankName = '', simObjects = null, tankTag = '') {
+function tankParameters(simEl, tankName = '', simObjects = null, tankTag = '', streamPressurePaValue = null) {
     // DWSIM Volume em m³; GAAP capacidadeMaxima em litros.
     const volumeM3 = queryNumeric(simEl, 'Volume', 0)
         || findDimensionValue(simEl, 'Volume')
@@ -980,6 +994,17 @@ function tankParameters(simEl, tankName = '', simObjects = null, tankTag = '') {
     const alturaBocalEntradaM = Math.min(alturaUtilMetros * 0.9, alturaUtilMetros - 0.2);
     const alturaBocalSaidaM = Math.min(0.2, alturaUtilMetros * 0.1);
     const volumeAtualL = (clamp(liquidLevelM, 0, alturaUtilMetros) / alturaUtilMetros) * capacidadeMaximaL;
+
+    // Pré-carga (só vale com o toggle "Tanque real"): a do vaso vazio que, por Boyle, dá a pressão do
+    // DWSIM no volume importado, P_pré,abs = P_DWSIM,abs·(V_gás/V_total). Assim o colchão começa em
+    // equilíbrio com a planta. Pode ser manométrica negativa (vácuo parcial), nunca abaixo de 0 abs.
+    // Sem a pressão da corrente, fica o padrão do componente.
+    let pressaoPreCargaBar;
+    if (Number.isFinite(streamPressurePaValue) && streamPressurePaValue > 0) {
+        const fracaoGas = Math.max(0.02, 1 - (volumeAtualL / capacidadeMaximaL));
+        const preCargaAbsBar = streamPressurePaValue * PA_TO_BAR * fracaoGas;
+        pressaoPreCargaBar = Math.round((preCargaAbsBar - DEFAULT_ATMOSPHERIC_PRESSURE_BAR) * 1e5) / 1e5;
+    }
 
     let setpointAtivo = false;
     let setpoint = 50;
@@ -1011,8 +1036,13 @@ function tankParameters(simEl, tankName = '', simObjects = null, tankTag = '') {
         // O tanque do DWSIM estacionário é passante (P entrada = P saída); o vaso fechado do
         // GAAP reproduz isso no regime permanente, com o nível ajustando o colchão de gás.
         tipoTanque: 'fechado',
+        ...(pressaoPreCargaBar !== undefined ? { pressaoPreCargaBar } : {}),
         // O tanque do DWSIM não tem PSV (a ReliefValve é um equipamento à parte, só dinâmico).
         pressaoAlivioBar: null,
+        // Nem perdas nos bocais (no DWSIM elas só existem como acessório do cano). Sem a chave, o
+        // restore de snapshot antigo liga as perdas (ClipboardController), e só os bocais somavam
+        // ~0,021 bar a 6,6 L/s no TANK-1 do template.
+        considerarPerdasBocais: false,
         alturaBocalEntradaM,
         alturaBocalSaidaM,
         setpointAtivo,
@@ -1441,7 +1471,7 @@ function extractPropertiesFor(gaapType, simObj, gObj = null, simObjects = null) 
     const dwsimType = gObj?.objectType || simObj?.type || '';
     if (gaapType === 'pump') return pumpParameters(element, pumpStreamFlowM3s(gObj, simObjects));
     if (gaapType === 'valve') return valveParameters(element);
-    if (gaapType === 'tank') return tankParameters(element, gObj?.name, simObjects, gObj?.tag);
+    if (gaapType === 'tank') return tankParameters(element, gObj?.name, simObjects, gObj?.tag, tankStreamPressurePa(gObj, simObjects));
     if (gaapType === 'heat_exchanger') return heatExchangerParameters(element, dwsimType);
     if (gaapType === 'source') return sourceParameters(element);
     if (gaapType === 'sink') return sinkParameters(element);

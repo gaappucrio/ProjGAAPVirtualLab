@@ -45,11 +45,16 @@ function ensureSourceFluid(comp) {
 
 function getCurrentSourceFluidPresetId(comp) {
     if (comp.fluidoEntradaPresetId === 'custom') return 'custom';
-    if (comp.fluidoEntradaPresetId && FLUID_PRESETS[comp.fluidoEntradaPresetId]) {
+    const fluido = ensureSourceFluid(comp);
+    // Arquivo salvo antes do passo 9h guarda o id do preset ('oleo_leve', 'glicol_30') com o fluido antigo
+    // ("Óleo leve", 860 kg/m³…). Se o nome não é mais o do preset, o fluido é tratado como personalizado,
+    // e escolher o preset no seletor aplica os valores novos.
+    const presetSalvo = comp.fluidoEntradaPresetId && FLUID_PRESETS[comp.fluidoEntradaPresetId];
+    if (presetSalvo && getFluidNameVariants(presetSalvo.nome).some((name) =>
+        String(name || '').trim() === String(fluido.nome || '').trim())) {
         return comp.fluidoEntradaPresetId;
     }
 
-    const fluido = ensureSourceFluid(comp);
     const match = Object.entries(FLUID_PRESETS).find(([, preset]) =>
         getFluidNameVariants(preset.nome).some((name) =>
             String(name || '').trim() === String(fluido.nome || '').trim()

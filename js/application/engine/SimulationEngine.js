@@ -105,6 +105,14 @@ export class SistemaSimulacao extends Observable {
         this.configStore.usarAlturaRelativa = value !== false;
     }
 
+    get usarTanqueReal() {
+        return this.configStore.usarTanqueReal === true;
+    }
+
+    set usarTanqueReal(value) {
+        this.configStore.usarTanqueReal = value === true;
+    }
+
     get componentes() {
         return this.topology.components;
     }
@@ -151,6 +159,7 @@ export class SistemaSimulacao extends Observable {
             isRunning: this.isRunning,
             fluidoOperante: this.fluidoOperante,
             usarAlturaRelativa: this.usarAlturaRelativa,
+            usarTanqueReal: this.usarTanqueReal,
             elapsedTime: this.elapsedTime,
             queries: {
                 isBombaBloqueadaPorSetpoint: (bomba) => this.isBombaBloqueadaPorSetpoint(bomba),
@@ -303,7 +312,23 @@ export class SistemaSimulacao extends Observable {
         this.steadyStateMonitor.reset();
         if (!this.isRunning) this.resetHydraulicState();
         this.updatePipesVisual();
-        this.notify(EngineEventPayloads.simulationConfig(this.usarAlturaRelativa));
+        this.notifySimulationConfig();
+    }
+
+    notifySimulationConfig() {
+        this.notify(EngineEventPayloads.simulationConfig(this.usarAlturaRelativa, this.usarTanqueReal));
+    }
+
+    // Troca o modelo do vaso fechado (passante do DWSIM × colchão de gás). As pressões e vazões do
+    // passo anterior pertencem ao outro modelo, então o estado hidráulico recomeça, como na altura relativa.
+    setUsarTanqueReal(ativo) {
+        this.usarTanqueReal = ativo === true;
+        this.clearConnectionDynamics();
+        this.steadyStateMonitor.reset();
+        this.globalHydraulicSolver.reset();
+        if (!this.isRunning) this.resetHydraulicState();
+        this.componentes.forEach((component) => component.sincronizarModoPassante?.());
+        this.notifySimulationConfig();
     }
 
     tick(timestamp) {

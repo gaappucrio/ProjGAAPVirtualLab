@@ -219,6 +219,19 @@ export function setupToolbar({ engine, onClearCanvas, onTopologyVisualChange, on
         onTopologyVisualChange?.();
     });
 
+    // Toggles de modelo físico (aba Avançado do painel sem seleção, re-renderizado a cada mudança de
+    // configuração): delegação no document porque os inputs são recriados. Desligados = padrão do DWSIM.
+    const physicalModelToggleHandlers = {
+        'toggle-tanque-real': (checked) => engine.setUsarTanqueReal(checked)
+    };
+    const handlePhysicalModelToggle = (event) => {
+        const handler = physicalModelToggleHandlers[event.target?.id];
+        if (!handler) return;
+        undoManager?.record(event.target.id);
+        handler(event.target.checked);
+    };
+    document.addEventListener('change', handlePhysicalModelToggle);
+
     languageToggle?.addEventListener('change', (event) => {
         setLanguage(event.target.checked ? 'en' : 'pt');
     });
@@ -264,5 +277,6 @@ export function setupToolbar({ engine, onClearCanvas, onTopologyVisualChange, on
     return () => {
         unsubscribeEngine();
         unsubscribeLanguage();
+        document.removeEventListener('change', handlePhysicalModelToggle);
     };
 }

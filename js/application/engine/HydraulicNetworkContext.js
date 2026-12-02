@@ -77,6 +77,10 @@ export class HydraulicNetworkContext {
         return this.engine.usarAlturaRelativa;
     }
 
+    get usarTanqueReal() {
+        return this.engine.usarTanqueReal === true;
+    }
+
     resetHydraulicState() {
         this.engine.resetHydraulicState();
     }
