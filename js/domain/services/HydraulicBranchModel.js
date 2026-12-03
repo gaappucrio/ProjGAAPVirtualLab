@@ -2,6 +2,7 @@ import { BombaLogica } from '../components/BombaLogica.js';
 import { FonteLogica } from '../components/FonteLogica.js';
 import { TanqueLogico } from '../components/TanqueLogico.js';
 import { TrocadorCalorLogico } from '../components/TrocadorCalorLogico.js';
+import { ValvulaLogica } from '../components/ValvulaLogica.js';
 import { EPSILON_FLOW } from '../units/HydraulicUnits.js';
 
 function finiteNumber(value, fallback = 0) {
@@ -67,14 +68,24 @@ export class HydraulicBranchModel {
         });
     }
 
-    componentCanSupplyLiquidToPump(component) {
-        if (!component) return false;
+    componentCanSupplyLiquidToPump(component, visited = new Set()) {
+        if (!component || visited.has(component)) return false;
+        visited.add(component);
         if (component instanceof FonteLogica) return component.vazaoMaxima > EPSILON_FLOW;
-        // Vaso passante: sem inventário próprio, supre a bomba só se algo passa por ele (caso genérico).
-        if (component instanceof TanqueLogico && !component.isPassante?.(this.context.usarTanqueReal)) {
-            return component.temLiquidoDisponivelSaida?.(this.context.usarAlturaRelativa) ?? component.volumeAtual > EPSILON_FLOW;
+        if (component instanceof TanqueLogico) {
+            if (!component.isPassante?.(this.context.usarTanqueReal)) {
+                return component.temLiquidoDisponivelSaida?.(this.context.usarAlturaRelativa) ?? component.volumeAtual > EPSILON_FLOW;
+            }
+            // Vaso passante: sem inventário próprio. Supre a bomba se algo passa por ele ou se a montante
+            // há quem supra (bomba em shutoff atrás do passante: vazão 0, mas a sucção está afogada).
+            if ((component.estadoHidraulico?.saidaVazaoLps || 0) > EPSILON_FLOW) return true;
+            return (component.inputs || []).some((input) => this.componentCanSupplyLiquidToPump(input, visited));
         }
-        return (component.estadoHidraulico?.saidaVazaoLps || 0) > EPSILON_FLOW
-            || (component.getFluxoPendenteLps?.() || 0) > EPSILON_FLOW;
+        if ((component.estadoHidraulico?.saidaVazaoLps || 0) > EPSILON_FLOW
+            || (component.getFluxoPendenteLps?.() || 0) > EPSILON_FLOW) return true;
+        // Sem vazão (bomba em shutoff com a descarga fechada): a linha segue cheia se há quem supra a
+        // montante. Válvula fechada isola a sucção, e aí a bomba fica de fato sem líquido.
+        if (component instanceof ValvulaLogica && !(component.getParametrosHidraulicos?.().opening > 0)) return false;
+        return (component.inputs || []).some((input) => this.componentCanSupplyLiquidToPump(input, visited));
     }
 }

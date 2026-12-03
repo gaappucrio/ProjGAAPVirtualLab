@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { SistemaSimulacao } from '../js/application/engine/SimulationEngine.js';
-import { SimulationTickPipeline } from '../js/application/engine/SimulationTickPipeline.js';
+import { FIXED_PHYSICS_DT_S, SimulationTickPipeline } from '../js/application/engine/SimulationTickPipeline.js';
 import { DrenoLogico } from '../js/domain/components/DrenoLogico.js';
 import { FonteLogica } from '../js/domain/components/FonteLogica.js';
 import { TanqueLogico } from '../js/domain/components/TanqueLogico.js';
@@ -12,7 +12,7 @@ import { createEventTracer } from '../js/debug/EventTracer.js';
 import { wrapMethod } from '../js/debug/MethodWrap.js';
 import { diffSnapshots, snapshotState } from '../js/debug/StateSnapshot.js';
 import { createTickStepper } from '../js/debug/TickStepper.js';
-import { TICK_PHASES, phaseKey } from '../js/debug/TickProfiler.js';
+import { TICK_PHASES, createTickProfiler, phaseKey } from '../js/debug/TickProfiler.js';
 
 const silentLogger = {};
 
@@ -125,7 +125,7 @@ test('passo: dt inválido usa o padrão em vez de corromper o relógio', () => {
     const stepper = createTickStepper({ engine, logger: { warn: (message) => warnings.push(message) } });
 
     const invalid = stepper.step(1, { dt: 'abc' });
-    assert.ok(Math.abs(invalid.tempoSimuladoS - 1 / 60) < 1e-9);
+    assert.ok(Math.abs(invalid.tempoSimuladoS - FIXED_PHYSICS_DT_S) < 1e-9);
     assert.ok(Number.isFinite(engine.lastTime));
     assert.equal(warnings.length, 1);
 
@@ -147,12 +147,14 @@ test('passo: medir() exige simulação rodando e restaura os métodos ao final',
     engine.isRunning = true;
     const pending = stepper.measure(1);
     assert.ok(Object.hasOwn(engine.tickPipeline, 'run'), 'medidor instalado durante a medição');
-    engine.tickPipeline.run(16);
+    engine.tickPipeline.run(16); // 1º frame: só registra o relógio (0 passos)
+    engine.tickPipeline.run(66); // 50 ms: 1 passo fixo
     scheduled();
     const rows = await pending;
 
-    assert.equal(rows.at(-1).descricao, '1 tick(s)');
+    assert.equal(rows.at(-1).descricao, '1 frame(s) · 1 passo(s) de física (1 por frame) · 1 frame(s) sem passo fora da média');
     assert.equal(Object.hasOwn(engine.tickPipeline, 'run'), false);
+    assert.equal(Object.hasOwn(engine.tickPipeline, 'advance'), false);
     assert.equal(Object.hasOwn(engine, 'updatePipesVisual'), false);
 });
 
@@ -260,4 +262,41 @@ test('passo: eventos disparados pelo próprio passo não aparecem como ação do
     const motor = tracer.summary().find((row) => row.tipo === 'estado_motor');
     assert.equal(motor.qtd, 5);
     assert.equal(motor.emTick, 5, 'o stop() do fim do passo conta como parte do passo');
+});
+
+test('medir: frames sem passo de física ficam fora da média; passos por frame no TOTAL', () => {
+    const { engine } = createPlant();
+    let clock = 0;
+    const profiler = createTickProfiler({ engine, now: () => clock });
+    const originalAdvance = engine.tickPipeline.advance;
+    engine.tickPipeline.advance = function timedAdvance(...args) {
+        clock += 2; // cada passo de física "custa" 2 ms
+        return originalAdvance.apply(this, args);
+    };
+
+    engine.isRunning = true;
+    profiler.start();
+    engine.tickPipeline.run(1000); // registra o relógio: 0 passos
+    engine.tickPipeline.run(1010); // 10 ms: acumula, 0 passos
+    engine.tickPipeline.run(1160); // 150 ms: 3 passos de 0,05 s
+    const rows = profiler.stop();
+    engine.isRunning = false;
+
+    const total = rows.at(-1);
+    assert.equal(total.fase, 'TOTAL');
+    assert.match(total.descricao, /^1 frame\(s\) · 3 passo\(s\) de física \(3 por frame\) · 2 frame\(s\) sem passo fora da média$/);
+    assert.equal(total.mediaMs, 6);
+});
+
+test('passo: com o rastreador ligado, o passo continua avançando a física (stepDt repassado)', (t) => {
+    const { engine } = createPlant();
+    const originalNotify = Observable.prototype.notify;
+    const tracer = createEventTracer({ engine, logger: silentLogger });
+    t.after(() => {
+        tracer.stop();
+        Observable.prototype.notify = originalNotify;
+    });
+    tracer.start();
+    const result = createTickStepper({ engine, logger: silentLogger }).step(1, { dt: 0.1 });
+    assert.ok(Math.abs(result.tempoSimuladoS - 0.1) < 1e-9, `tempo simulado = ${result.tempoSimuladoS}`);
 });

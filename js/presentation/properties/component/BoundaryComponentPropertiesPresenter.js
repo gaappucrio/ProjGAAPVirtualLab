@@ -113,7 +113,8 @@ function sourceFluidFieldValues(fluido) {
         'input-source-fluid-temp': toDisplayValue('temperature', fluido.temperatura).toFixed(1),
         'input-source-fluid-viscosity': String(Number(Number(fluido.viscosidadeDinamicaPaS).toPrecision(4))),
         'input-source-fluid-cp': String(Number(Number(fluido.calorEspecificoJkgK).toFixed(1))),
-        'input-source-fluid-vapor': displayUnitValue('pressureBaseAbs', fluido.pressaoVaporBar, 3),
+        // Algarismos significativos: a Pv do óleo (1e-4 bar) aparecia como 0.000.
+        'input-source-fluid-vapor': String(displayEditableUnitValue('pressureBaseAbs', fluido.pressaoVaporBar, 3)),
         'input-source-fluid-atm': displayUnitValue('pressureBaseAbs', fluido.pressaoAtmosfericaBar, 3)
     };
 }

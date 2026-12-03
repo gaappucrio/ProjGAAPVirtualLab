@@ -876,8 +876,13 @@ export class GlobalHydraulicSolver {
             });
         });
         nodes.forEach((node) => {
+            // Tanque com nível (aberto ou colchão de gás) tem fronteira própria. O vaso passante (padrão)
+            // não: os bocais são nós livres e, sem cavidade, um golpe de aríete a jusante dele descia
+            // abaixo do vácuo absoluto (−17 bar num fechamento 100% → 10% com 50 m de cano).
+            const tankWithLevel = node.component instanceof TanqueLogico
+                && !node.component.isPassante?.(this.context.usarTanqueReal);
             const eligible = node.fixedPressureBar === null && node.boundaryKind === null
-                && !(node.component instanceof TanqueLogico) && (capacityL.get(node.id) || 0) > 0;
+                && !tankWithLevel && (capacityL.get(node.id) || 0) > 0;
             node.cavityCapacityL = eligible ? capacityL.get(node.id) : 0;
             node.vaporGaugeBar = vaporGauge.get(node.id) ?? -DEFAULT_ATMOSPHERIC_PRESSURE_BAR;
             node.cavityVolumeL = eligible ? Math.min(node.cavityCapacityL, this.cavityVolumesL.get(node.id) || 0) : 0;

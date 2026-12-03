@@ -6,6 +6,8 @@
 // :active e estado ligado/desligado sem mexer em css/style.css.
 // =============================================
 
+import { FIXED_PHYSICS_DT_S } from '../application/engine/SimulationTickPipeline.js';
+
 const PANEL_ID = 'gaap-debug-panel';
 const STYLE_ID = 'gaap-debug-style';
 const FLASH_CLASS = 'gaap-debug-flash';
@@ -88,9 +90,11 @@ export function setupDebugPanel({
         action();
     });
 
-    addActionButton('+1 tick', 'Pausa e avança 1 tick (1/60 s)', () => api.passo(1));
-    addActionButton('+10', 'Pausa e avança 10 ticks', () => api.passo(10));
-    addActionButton('+1 s', 'Pausa e avança 60 ticks (1 s simulado)', () => api.passo(60));
+    const stepsPerSecond = Math.round(1 / FIXED_PHYSICS_DT_S);
+    const seconds = (value) => `${Number(value.toFixed(3)).toLocaleString('pt-BR')} s`;
+    addActionButton('+1 tick', `Pausa e avança 1 passo de física (${seconds(FIXED_PHYSICS_DT_S)})`, () => api.passo(1));
+    addActionButton('+10', `Pausa e avança 10 passos (${seconds(10 * FIXED_PHYSICS_DT_S)})`, () => api.passo(10));
+    addActionButton('+1 s', `Pausa e avança 1 s simulado (${stepsPerSecond} passos de ${seconds(FIXED_PHYSICS_DT_S)})`, () => api.passo(stepsPerSecond));
     addButton('medir 3 s', 'Mede o tempo de cada fase com a simulação rodando', (button) => {
         if (!engine.isRunning) {
             flash(button, setTimer);

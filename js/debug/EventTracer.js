@@ -154,13 +154,14 @@ export function createEventTracer({
         }
     };
 
-    const createTracedRun = (originalRun) => function tracedRun(timestamp) {
-        if (!active) return originalRun.call(this, timestamp);
+    // Repassa todos os argumentos: o passo() chama run(timestamp, { stepDt }).
+    const createTracedRun = (originalRun) => function tracedRun(...args) {
+        if (!active) return originalRun.apply(this, args);
 
         if (engine.isRunning) tickIndex += 1;
         insideTick = true;
         try {
-            return originalRun.call(this, timestamp);
+            return originalRun.apply(this, args);
         } finally {
             insideTick = false;
         }

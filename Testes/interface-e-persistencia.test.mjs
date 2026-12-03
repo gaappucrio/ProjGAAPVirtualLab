@@ -549,3 +549,21 @@ test('exportador: toda coluna de pressão em bar tem tipo declarado e a classifi
     assert.equal(getUnitRule('Pressão de sucção (bar)').category, 'pressure');
     assert.equal(getUnitRule('Potência no eixo da bomba (kW)'), null);
 });
+
+test('export: coluna "Preset do fluido" mostra o nome do preset (PT e EN), não o id', () => {
+    const engine = new SistemaSimulacao();
+    const fonte = new FonteLogica('F-preset', 'F-preset', 0, 0);
+    engine.add(fonte);
+    const celula = (html) => html.match(/<td>(Água|Water|agua|Personalizado|Custom)<\/td>/)?.[1];
+
+    try {
+        assert.equal(celula(buildExportHtml(engine)), 'Água');
+        setLanguageSafe('en');
+        assert.equal(celula(buildExportHtml(engine)), 'Water');
+        setLanguageSafe('pt');
+        fonte.fluidoEntrada.nome = 'Óleo leve'; // arquivo antigo: id de preset com outro fluido
+        assert.equal(celula(buildExportHtml(engine)), 'Personalizado');
+    } finally {
+        setLanguageSafe('pt');
+    }
+});

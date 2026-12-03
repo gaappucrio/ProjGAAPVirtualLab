@@ -33,9 +33,9 @@ Para desativar, abra a página sem `?debug` (ou com `?debug=0`, `?debug=false` o
 | Elemento | O que faz |
 |---|---|
 | Linha de estado | `▶ rodando` / `⏸ pausado`, tempo simulado `t` e `✔ sem violações` ou `⚠ N violação(ões)` |
-| **+1 tick** | Pausa e avança 1 tick (1/60 s simulado) |
-| **+10** | Pausa e avança 10 ticks |
-| **+1 s** | Pausa e avança 60 ticks (1 s simulado) |
+| **+1 tick** | Pausa e avança 1 passo de física (0,05 s simulado, o mesmo passo do ▶) |
+| **+10** | Pausa e avança 10 passos (0,5 s simulado) |
+| **+1 s** | Pausa e avança 20 passos (1 s simulado) |
 | **medir 3 s** | Com a simulação rodando, mede o tempo de cada fase do tick por 3 s (mostra "medindo…" enquanto mede) |
 | **checagens** | Lista as violações físicas registradas |
 | **hover** | Liga/desliga o tooltip ao passar o mouse. **Laranja = ligado**, cinza = desligado |
@@ -84,7 +84,7 @@ O simulador se comunica por eventos (`Observable.notify`): o motor ou um compone
 | Comando | Faz |
 |---|---|
 | `__GAAP.rastrear()` | Liga o rastreio. Mostra ao vivo as ações **fora do tick** (as suas: clicar, conectar, editar) |
-| `__GAAP.rastrear({ incluirTick: true })` | Também registra e mostra os eventos disparados a cada tick (~60/s) |
+| `__GAAP.rastrear({ incluirTick: true })` | Também registra e mostra os eventos disparados a cada frame (~60/s) |
 | `__GAAP.rastrear({ tag: "T-01" })` | Só eventos desse componente, por tag ou id (`tag: "engine"` para os do motor) |
 | `__GAAP.rastrear({ tipos: ["estado", "selecao"] })` | Só esses tipos de evento |
 | `__GAAP.pararRastreio()` | Desliga e mostra quantos eventos de cada origem/tipo houve |
@@ -100,18 +100,20 @@ Outras opções de `rastrear`: `ignorar` (padrão `["update_painel"]`), `pilha` 
   ↳ #4 [fora do tick] T-01 (tank-...) → estado {...} · 2 ouvinte(s)
 ```
 
-- `#3` é a ordem do evento; `[tick N]` ou `[fora do tick]` diz quando ele ocorreu.
+- `#3` é a ordem do evento; `[tick N]` ou `[fora do tick]` diz quando ele ocorreu. Aqui "tick" é um **frame** (`run()`), não um passo de física (ver 4.3): com o ▶, o `[tick N]` do rastreador não é o "tick N" do `vigiar`; no `passo()` os dois coincidem (1 frame = 1 passo).
 - `↳` com recuo = evento disparado **dentro** de outro (efeito cascata).
 - **Clique na linha** para abrir os dados completos e a **pilha de chamadas** (com links clicáveis para arquivo e linha). As primeiras linhas da pilha são do próprio rastreador (`EventTracer.js`); o código do app que disparou o evento vem logo abaixo.
 - Sem `incluirTick`, os eventos de tick não aparecem nem ocupam o buffer, mas **entram na contagem** de `resumoEventos()`.
 
 ### 4.3 Avançar tick a tick e medir
 
+**Frame × passo de física.** A física roda em **passo fixo de 0,05 s** (`FIXED_PHYSICS_DT_S` em `SimulationTickPipeline.js`, como o modo dinâmico do DWSIM): o resultado não depende do fps. Cada frame do navegador (`run()`) junta o tempo real × velocidade num acumulador e roda de 0 a 40 passos (`advance()`). A 60 fps e velocidade 1, dois de cada três frames não avançam a física. Neste manual, **tick = um passo de física** (`advance`).
+
 | Comando | Faz |
 |---|---|
-| `__GAAP.passo()` | Pausa e avança 1 tick (dt = 1/60 s) |
-| `__GAAP.passo(60)` | Avança 60 ticks (1 s simulado) |
-| `__GAAP.passo(10, { dt: 0.05 })` | Avança 10 ticks com dt escolhido (máx. 0,1 s, limite do próprio pipeline) |
+| `__GAAP.passo()` | Pausa e avança 1 passo (dt = 0,05 s, o mesmo do ▶) |
+| `__GAAP.passo(20)` | Avança 20 passos (1 s simulado) |
+| `__GAAP.passo(10, { dt: 0.01 })` | Avança 10 passos com dt escolhido (sem limite; um dt diferente de 0,05 s segue uma trajetória diferente da do ▶) |
 | `__GAAP.medir(3)` | Com a simulação rodando, mede o tempo de cada fase por 3 s |
 
 Cada `passo` mostra no console:
@@ -127,15 +129,17 @@ Cada `passo` mostra no console:
    7. `notify(panelUpdate)` — descrito na tabela como "restante (evento update_painel → painéis e gráficos)": é o tempo do tick que sobra fora das fases acima
 
    A última linha, `TOTAL`, traz o tempo do tick inteiro e quantos ticks foram medidos.
+
+   No `medir`, cada linha é **por frame** (somando os passos daquele frame). O `TOTAL` diz quantos frames entraram, quantos passos de física rodaram (e a média por frame) e quantos frames sem passo (só visual) ficaram **fora da média** — eles custam ~0 ms e mascarariam o custo da física. Se nenhum frame teve passo (pausado ou velocidade 0), o `medir` avisa em vez de mostrar a tabela.
 3. Uma tabela **só com o que mudou**: onde (tag ou id da conexão), campo, antes, depois e delta.
 
-O passo usa o mesmo `SimulationTickPipeline.run()` do navegador, só que com dt fixo — por isso o resultado é repetível. Ao terminar, a simulação fica pausada (igual ao botão ⏸ da toolbar).
+O passo usa o mesmo `SimulationTickPipeline.run()` do navegador, com a opção `stepDt`, que ignora o acumulador e roda exatamente um `advance(dt)` — por isso o resultado é repetível. Ao terminar, a simulação fica pausada (igual ao botão ⏸ da toolbar).
 
 > Editar um componente com a simulação pausada tem o mesmo efeito de sempre no app (ex.: a rampa da bomba recomeça do zero e o estado hidráulico é recalculado). Isso é do app, não do modo debug.
 
 ### 4.4 Checagens físicas automáticas
 
-No modo debug, **a cada tick** o simulador é verificado contra regras físicas. Cada problema é avisado **uma vez** no console (com tick e tempo); repetições são contadas.
+No modo debug, **a cada passo de física** (`advance`, não a cada frame) o simulador é verificado contra regras físicas. Assim uma violação num passo intermediário de um frame não passa despercebida, e o número do tick nos avisos é o número do passo. Com `pausarNoErro`, os passos que restavam naquele frame são descartados. Cada problema é avisado **uma vez** no console (com tick e tempo); repetições são contadas.
 
 | Comando | Faz |
 |---|---|
@@ -153,14 +157,16 @@ No modo debug, **a cada tick** o simulador é verificado contra regras físicas.
 | `PRESSAO_ABAIXO_VACUO` | Pressão manométrica < −1,01325 bar (abaixo do vácuo absoluto). Vale para as pressões de estado dos componentes (entrada, saída, sucção, descarga, por corrente, fundo do tanque) e das conexões | Sucção de bomba, perdas de carga, componente citado |
 | `VAZAO_NEGATIVA` | Conexão com vazão < −10⁻⁶ L/s (o modelo atual é direcional; a margem ignora resíduo numérico) | Solver e a conexão citada |
 | `BALANCO_PASSANTE` | Em válvula, bomba ou trocador (por corrente), vazão que entra ≠ vazão que sai, além da tolerância*. O crescimento da cavidade de vapor (`estadoHidraulico.cavidadePorPorta`) é descontado da diferença | `balancePassThroughMass()` em `HydraulicBranchModel.js` |
+| `BALANCO_PASSANTE` (tanque) | Vaso fechado **passante** (padrão, toggle "Tanque real" desligado; `isPassante()`): vazão total que entra ≠ que sai, além da tolerância*. Nesse modo não há acúmulo, como o tanque do DWSIM estacionário | Ramo `tank-passthrough` no solver; `TanqueLogico.atualizarFisica()` |
 | `BALANCO_TANQUE` | Vazão de entrada/saída registrada pelo tanque ≠ soma das conexões de entrada/saída, além da tolerância* | `TanqueLogico.atualizarFisica()` |
 | `VOLUME_FORA_LIMITES` | Volume do tanque < 0 ou > capacidade máxima | `TanqueLogico.js` |
+| `VOLUME_ACIMA_PSV` | Vaso fechado com "Tanque real" ligado e PSV: volume acima de `getVolumeAlivioL()` (o volume em que o gás chega ao set) + 10⁻⁶ L | `TanqueLogico.atualizarFisica()` (alívio) e `getVolumeAlivioL()` |
 | `TEMPERATURA_TROCADOR` | Para cada corrente com vazão, a saída fica fora da faixa entre a entrada dela e a referência — a entrada da outra corrente (duas correntes) ou a temperatura de serviço (utilidade) — com margem de ±0,01 °C (2ª lei) | `TrocadorCalorLogico.calcularTrocaTermicaGlobal()` |
-| `SOLVER_NAO_CONVERGIU` | Solver atingiu o limite de iterações no tick | `__GAAP.solver()` e `__GAAP.analise()` |
+| `SOLVER_NAO_CONVERGIU` | Solver atingiu o limite de iterações no passo: Newton sem convergir **ou** estados ativos (retenções, tetos de vazão) que não assentam (`global_status_not_settled`); os dois somam em `maxIterationsHit` | `__GAAP.solver()` e `__GAAP.analise()` |
 
 \* Tolerância de vazão: 10⁻³ L/s + 1% da maior vazão comparada.
 
-As tolerâncias foram calibradas com as plantas de `Testes/plantas teste/` (centenas de ticks sem nenhuma violação). **Se uma regra disparar, é bug real ou um cenário que essas plantas não cobrem** — vale investigar (ver roteiro 5.1).
+As tolerâncias foram calibradas com as plantas de `Testes/plantas teste/` (centenas de ticks sem nenhuma violação). Em 2026-12-03 também foram conferidas com as plantas de `Testes/plantas dwsim/` importadas, com o "Tanque real" desligado e ligado (60 s simulados cada, nenhuma violação). **Se uma regra disparar, é bug real ou um cenário que essas plantas não cobrem** — vale investigar (ver roteiro 5.1).
 
 `checarAgora()` não avalia a convergência do solver, que só pode ser medida durante um tick.
 
@@ -189,7 +195,7 @@ As tolerâncias foram calibradas com as plantas de `Testes/plantas teste/` (cent
 
 1. Monte ou carregue a planta (ex.: `Testes/plantas teste/teste planta.json`).
 2. Clique em **+1 tick** algumas vezes e acompanhe a tabela de mudanças (volumes, vazões, pressões).
-3. Use **+1 s** para saltos maiores.
+3. Use **+1 s** para saltos maiores (20 passos).
 4. Abra o grupo "tempo por fase" para ver em que ordem cada etapa roda.
 
 ### 5.4 "A simulação está lenta"
@@ -218,9 +224,10 @@ As tolerâncias foram calibradas com as plantas de `Testes/plantas teste/` (cent
 - **Arquivos:** `js/debug/` (código) e `Testes/*-*.test.mjs` correspondentes (`debug-console`, `event-tracer`, `tick-stepper`, `invariant-checker`, `hover-inspector`). Ativação em `js/App.js`.
 - **Sem dependência do domínio:** as ferramentas interceptam métodos de fora via `js/debug/MethodWrap.js` (camadas que podem ser ligadas/desligadas em qualquer ordem). Não importe nada de `js/debug/` nas camadas do app.
 - **Se o pipeline do tick mudar** (nova fase, outra ordem), atualize `TICK_PHASES` em `js/debug/TickProfiler.js` — um teste falha para avisar.
+- **Passo fixo:** `vigiar` embrulha `advance` (um check por passo); `medir` e o rastreador embrulham `run` (por frame), e o medidor conta os `advance` de cada frame. `passo()` usa `FIXED_PHYSICS_DT_S` como dt padrão, importado do pipeline: se o passo fixo mudar, o debug acompanha.
 - **Integração com a física e o solver global na `main`:**
   - O pipeline expõe `advance(dt)` (controle, dinâmica, solver, métricas, monitor) e `run()` chama `advance` + `updatePipesVisual`; `steadyStateMonitor.update` é uma fase própria do medidor.
   - O trocador possui atraso térmico (`volumeInternoL`): a checagem da 2ª lei (`TEMPERATURA_TROCADOR`) avalia `temperaturaSaidaAlvoC` / `temperaturaSaida2AlvoC` quando disponíveis.
   - Solver global (`GlobalHydraulicSolver.js`): as checagens o detectam automaticamente e validam conservação de massa (incluindo `vazaoTransbordoLps` em tanques abertos e `vazaoTransbordoLps = 0` em vasos fechados).
-  - `package.json`: suíte unificada com 10 arquivos de teste (incluindo `Testes/fisica-e-dwsim.test.mjs` e os 5 arquivos de teste do modo debug), totalizando 236 testes automatizados (conte com `npm test`).
+  - `package.json`: suíte unificada com 13 arquivos de teste (incluindo `Testes/fisica-e-dwsim.test.mjs` e os 5 arquivos de teste do modo debug), totalizando 352 testes automatizados em 2026-12-03 (conte com `npm test`).
 - **Validação:** `npm test` e `node -c <arquivo>` em cada arquivo alterado.

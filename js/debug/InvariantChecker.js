@@ -17,6 +17,7 @@ const FLOW_ABS_TOLERANCE_LPS = 1e-3;
 const FLOW_REL_TOLERANCE = 0.01;
 const TEMPERATURE_TOLERANCE_C = 0.01;
 const NEGATIVE_FLOW_TOLERANCE_LPS = 1e-6;
+const VOLUME_TOLERANCE_L = 1e-6;
 const CONNECTION_PRESSURE_FIELDS = ['pressureBar', 'outletPressureBar', 'pipeInletPressureBar', 'pipeOutletPressureBar', 'sourcePressureBar'];
 // Pressões de estado dos componentes (entrada, saída, sucção, descarga, por corrente...).
 const COMPONENT_PRESSURE_FIELD = /^pressao\w*AtualBar$|^pressaoFundoBar$/;
@@ -28,6 +29,7 @@ export const INVARIANT_RULES = Object.freeze({
     BALANCO_PASSANTE: 'vazão de entrada ≠ saída em componente sem inventário',
     BALANCO_TANQUE: 'vazão registrada no tanque ≠ soma das conexões',
     VOLUME_FORA_LIMITES: 'volume do tanque fora de [0, capacidade]',
+    VOLUME_ACIMA_PSV: 'volume do vaso fechado acima do ponto em que o gás chega ao set da PSV',
     TEMPERATURA_TROCADOR: 'temperatura de saída do trocador fora da faixa das entradas (2ª lei)',
     SOLVER_NAO_CONVERGIU: 'solver atingiu o limite de iterações ou de passes de estado (Newton sem convergir ou conjunto ativo que não assenta)'
 });
@@ -104,6 +106,20 @@ export function checkInvariants(engine, { solverHitsThisTick = 0 } = {}) {
             }
             if (component.volumeAtual < 0 || component.volumeAtual > component.capacidadeMaxima + 1e-9) {
                 report('VOLUME_FORA_LIMITES', onde, 'volumeAtual', `volumeAtual (capacidade ${component.capacidadeMaxima} L)`, component.volumeAtual);
+            }
+            if (component.isPassante?.()) {
+                // Vaso fechado passante (padrão, toggle "Tanque real" desligado): sem acúmulo, como o
+                // tanque do DWSIM estacionário. O volume fica congelado; o que entra tem de sair, descontado
+                // o crescimento da cavidade de vapor nos bocais (separação de coluna).
+                if (Math.abs(qIn - qOut + cavityGrowthLps(component)) > flowTolerance(qIn, qOut)) {
+                    report('BALANCO_PASSANTE', onde, 'vazao', `tanque passante: entra ${round(qIn, 4)} × sai ${round(qOut, 4)} L/s`, qIn - qOut);
+                }
+                return;
+            }
+            // Vaso fechado com PSV: o volume não passa de V_set (o excedente sai como alívio).
+            const volumeAlivioL = component.getVolumeAlivioL?.(engine.hydraulicContext?.getComponentFluid(component));
+            if (Number.isFinite(volumeAlivioL) && component.volumeAtual > volumeAlivioL + VOLUME_TOLERANCE_L) {
+                report('VOLUME_ACIMA_PSV', onde, 'volumeAtual', `volumeAtual (V no set da PSV ${round(volumeAlivioL, 3)} L)`, component.volumeAtual);
             }
             return;
         }
@@ -236,8 +252,17 @@ export function createInvariantMonitor({ engine, logger = console } = {}) {
         }
     };
 
-    const createCheckedRun = (original) => function checkedRun(...args) {
-        if (!active || !engine.isRunning) return original.apply(this, args);
+    // Checa cada passo de física (advance), não cada frame: com o passo fixo, um frame roda de 0 a
+    // MAX_SUBSTEPS_PER_FRAME passos, e checar só no fim do frame esconderia violações intermediárias.
+    const createCheckedAdvance = (original) => function checkedAdvance(...args) {
+        if (!active) return original.apply(this, args);
+        // pausarNoErro: o laço de subpassos de run() não relê isRunning; depois da parada,
+        // os subpassos restantes do mesmo frame são descartados. Com a simulação de novo rodando
+        // (▶ depois da pausa), o pedido antigo não vale mais.
+        if (haltRequested) {
+            if (!engine.isRunning) return undefined;
+            haltRequested = false;
+        }
 
         const solverBefore = readSolverIterationState(engine);
         const result = original.apply(this, args);
@@ -254,7 +279,7 @@ export function createInvariantMonitor({ engine, logger = console } = {}) {
             options = { pausarNoErro: false, ...userOptions };
             if (active) return;
             active = true;
-            restore = wrapMethod(engine.tickPipeline, 'run', createCheckedRun);
+            restore = wrapMethod(engine.tickPipeline, 'advance', createCheckedAdvance);
         },
 
         stop() {
