@@ -634,13 +634,13 @@ test('valvula mistura fluidos de multiplas entradas e entrega composicao ao tanq
 
     assert.ok(mixedState.flowLps > 0, 'A valvula deve entregar vazao ao tanque');
     assert.ok(mixedFluid.composicao['Água'] > 0, 'Mistura deve conter agua');
-    assert.ok(mixedFluid.composicao['Óleo leve'] > 0, 'Mistura deve conter oleo leve');
+    assert.ok(mixedFluid.composicao[FLUID_PRESETS.oleo_leve.nome] > 0, 'Mistura deve conter oleo');
     assert.ok(
         mixedFluid.densidade > FLUID_PRESETS.oleo_leve.densidade && mixedFluid.densidade < FLUID_PRESETS.agua.densidade,
         `Densidade misturada deve ficar entre oleo e agua: ${mixedFluid.densidade}`
     );
     assert.ok(tanque.fluidoConteudo.composicao['Água'] > 0, 'Tanque deve armazenar agua da mistura');
-    assert.ok(tanque.fluidoConteudo.composicao['Óleo leve'] > 0, 'Tanque deve armazenar oleo da mistura');
+    assert.ok(tanque.fluidoConteudo.composicao[FLUID_PRESETS.oleo_leve.nome] > 0, 'Tanque deve armazenar oleo da mistura');
 });
 
 test('topologia indexa componentes e conexões sem depender de DOM', () => {
@@ -916,6 +916,7 @@ test('dreno monitor: NPSHa da bomba nao depende da pressao informada no dreno', 
 test('entrada de tanque aberto vira monitor com a fonte no teto; vaso fechado nao', () => {
     const montar = (tipoTanque) => {
         const engine = createEngine();
+        engine.setUsarTanqueReal(true); // vaso fechado com colchão de gás: toggle "Tanque real" ligado
         const fonte = new FonteLogica('F-t', 'F-t', 0, 0);
         const bomba = new BombaLogica('B-t', 'B-t', 100, 0);
         const tanque = new TanqueLogico('T-t', 'T-t', 200, 0);
@@ -1904,6 +1905,408 @@ test('cano ideal: drenos adicionados com a simulação rodando dividem a vazão 
         const vazaoM3h = engine.getConnectionState(conexao).flowLps * 3.6;
         assert.ok(Math.abs(vazaoM3h - 8) < 0.01, `dreno ${i + 1}: ${vazaoM3h.toFixed(2)} m³/h em vez de 8`);
     });
+});
+
+test('cano ideal: tanque aberto com dois drenos em paralelo drena estável, sem oscilar entre ticks', () => {
+    const engine = createEngine();
+    const fonte = new FonteLogica('F-tq2', 'F-tq2', 0, 0);
+    const tanque = new TanqueLogico('T-tq2', 'T-tq2', 160, 0);
+    engine.add(fonte);
+    engine.add(tanque);
+    fonte.conectarSaida(tanque);
+    engine.addConnection(new ConnectionModel({ sourceId: fonte.id, targetId: tanque.id }));
+    const saidas = [0, 80].map((y, i) => {
+        const dreno = new DrenoLogico(`D-tq2-${i}`, `D-tq2-${i}`, 400, y);
+        engine.add(dreno);
+        tanque.conectarSaida(dreno);
+        const conexao = new ConnectionModel({ sourceId: tanque.id, targetId: dreno.id });
+        engine.addConnection(conexao);
+        return conexao;
+    });
+    for (let passo = 0; passo < 3000; passo += 1) engine.tickPipeline.advance(0.1);
+    // Ticks consecutivos (pares e ímpares): uma oscilação de período 2 não pode passar despercebida.
+    for (let passo = 0; passo < 6; passo += 1) {
+        engine.tickPipeline.advance(0.1);
+        saidas.forEach((conexao, i) => {
+            const vazaoM3h = engine.getConnectionState(conexao).flowLps * 3.6;
+            assert.ok(Math.abs(vazaoM3h - 16) < 0.05, `saída ${i + 1} no tick ${passo}: ${vazaoM3h.toFixed(2)} m³/h em vez de 16`);
+        });
+    }
+});
+
+test('cano ideal com altura relativa: drenos acima e abaixo adicionados rodando dividem só entre os que descem', () => {
+    const engine = createEngine();
+    engine.usarAlturaRelativa = true;
+    const fonte = new FonteLogica('F-hr', 'F-hr', 0, 0);
+    fonte.vazaoMaxima = 32 / 3.6;
+    engine.add(fonte);
+    const conexoes = [];
+    // y cresce para baixo: -80 px sobe 1 m, +120 px desce 1,5 m (dois drenos na mesma cota abaixo da fonte).
+    [-160, -80, 120, 120].forEach((y, i) => {
+        const dreno = new DrenoLogico(`D-hr-${i}`, `D-hr-${i}`, 400, y);
+        engine.add(dreno);
+        fonte.conectarSaida(dreno);
+        const conexao = new ConnectionModel({ sourceId: fonte.id, targetId: dreno.id });
+        engine.addConnection(conexao);
+        conexoes.push(conexao);
+        for (let passo = 0; passo < 200; passo += 1) engine.tickPipeline.advance(0.05);
+    });
+    const vazoesM3h = conexoes.map((conexao) => engine.getConnectionState(conexao).flowLps * 3.6);
+    assert.ok(vazoesM3h[0] < 0.01 && vazoesM3h[1] < 0.01, `drenos acima da fonte sem vazão: ${vazoesM3h.map((v) => v.toFixed(2)).join(' | ')}`);
+    assert.ok(Math.abs(vazoesM3h[2] - 16) < 0.05 && Math.abs(vazoesM3h[3] - 16) < 0.05, `drenos de baixo 16 | 16: ${vazoesM3h.map((v) => v.toFixed(2)).join(' | ')}`);
+});
+
+test('cano ideal: segundo dreno adicionado à saída de um tanque aberto que já drena dá divisão igual', () => {
+    const engine = createEngine();
+    const fonte = new FonteLogica('F-tq3', 'F-tq3', 0, 0);
+    const tanque = new TanqueLogico('T-tq3', 'T-tq3', 160, 0);
+    engine.add(fonte);
+    engine.add(tanque);
+    fonte.conectarSaida(tanque);
+    engine.addConnection(new ConnectionModel({ sourceId: fonte.id, targetId: tanque.id }));
+    const saidas = [];
+    [0, 80].forEach((y, i) => {
+        const dreno = new DrenoLogico(`D-tq3-${i}`, `D-tq3-${i}`, 400, y);
+        engine.add(dreno);
+        tanque.conectarSaida(dreno);
+        const conexao = new ConnectionModel({ sourceId: tanque.id, targetId: dreno.id });
+        engine.addConnection(conexao);
+        saidas.push(conexao);
+        for (let passo = 0; passo < 1500; passo += 1) engine.tickPipeline.advance(0.1);
+    });
+    saidas.forEach((conexao, i) => {
+        const vazaoM3h = engine.getConnectionState(conexao).flowLps * 3.6;
+        assert.ok(Math.abs(vazaoM3h - 16) < 0.05, `saída ${i + 1}: ${vazaoM3h.toFixed(2)} m³/h em vez de 16`);
+    });
+});
+
+test('cano ideal: ramos que dividem um nó livre não são igualados por um nó de pressão fixa (grafo em N)', () => {
+    // F1 (10 m³/h) → D1 e D2; F2 (teto alto) → D2. Os dois canos de F1 são idênticos: 5 | 5, qualquer que seja a vazão de F2.
+    [20, 100].forEach((tetoF2M3h) => {
+        const engine = createEngine();
+        const f1 = new FonteLogica('F1-n', 'F1-n', 0, 0);
+        const f2 = new FonteLogica('F2-n', 'F2-n', 0, 200);
+        f1.vazaoMaxima = 10 / 3.6;
+        f2.vazaoMaxima = tetoF2M3h / 3.6;
+        const d1 = new DrenoLogico('D1-n', 'D1-n', 400, 0);
+        const d2 = new DrenoLogico('D2-n', 'D2-n', 400, 100);
+        [f1, f2, d1, d2].forEach((c) => engine.add(c));
+        const conexoes = [[f1, d1], [f1, d2], [f2, d2]].map(([origem, destino]) => {
+            origem.conectarSaida(destino);
+            const conexao = new ConnectionModel({ sourceId: origem.id, targetId: destino.id });
+            engine.addConnection(conexao);
+            return conexao;
+        });
+        for (let passo = 0; passo < 400; passo += 1) engine.tickPipeline.advance(0.1);
+        const vazoes = conexoes.map((conexao) => engine.getConnectionState(conexao).flowLps * 3.6);
+        assert.ok(Math.abs(vazoes[0] - 5) < 0.01 && Math.abs(vazoes[1] - 5) < 0.01,
+            `F1 divide 5 | 5 com F2 a ${tetoF2M3h}: ${vazoes.map((v) => v.toFixed(3)).join(' | ')}`);
+        assert.ok(Math.abs(vazoes[2] - tetoF2M3h) < 0.01, `F2 entrega ${tetoF2M3h}: ${vazoes[2].toFixed(3)}`);
+    });
+});
+
+
+// Ramos planos (cano de 0 m, trocador com K = 0, bomba de ΔP fixo) em laço ou paralelo: a rede é
+// indeterminada e o solver escolhe a solução de norma mínima, sem fluxo reverso nos ramos de sentido único.
+function conectarRamo(engine, source, target, options = {}) {
+    source.conectarSaida?.(target);
+    const connection = new ConnectionModel({ sourceId: source.id, targetId: target.id, ...options });
+    engine.addConnection(connection);
+    return connection;
+}
+
+test('ramos planos: laço trocador K = 0 + recirculação ideal não prende vazão circulante', () => {
+    const engine = createEngine();
+    const fonte = new FonteLogica('F-laco', 'F-laco', 0, 0);
+    const trocador = new TrocadorCalorLogico('HX-laco', 'HX-laco', 100, 0);
+    const dreno = new DrenoLogico('D-laco', 'D-laco', 200, 0);
+    fonte.pressaoFonteBar = 1;
+    fonte.vazaoMaxima = 100;
+    trocador.perdaLocalK = 0;
+    dreno.pressaoSaidaBar = 0;
+    [fonte, trocador, dreno].forEach((component) => engine.add(component));
+    const entrada = conectarRamo(engine, fonte, trocador, { targetEndpoint: { portId: 'in1', portType: 'in' } });
+    const saida = conectarRamo(engine, trocador, dreno, { sourceEndpoint: { portId: 'out1', portType: 'out' }, comprimentoM: 20, diameterM: 0.05 });
+    const recirculacao = conectarRamo(engine, trocador, trocador, {
+        sourceEndpoint: { portId: 'out1', portType: 'out' },
+        targetEndpoint: { portId: 'in1', portType: 'in' }
+    });
+    // Histórico com vazão circulante (antes ela ficava presa: 9,76 L/s no laço e 19,5 L/s no trocador).
+    recirculacao.transientFlowLps = 2.5;
+    for (let passo = 0; passo < 100; passo += 1) engine.tickPipeline.advance(0.1);
+
+    const vazao = (conexao) => engine.getConnectionState(conexao).flowLps;
+    assert.ok(vazao(entrada) > 1, `Há escoamento: ${vazao(entrada)}`);
+    assert.ok(Math.abs(vazao(recirculacao)) < 1e-6, `Sem vazão circulante: ${vazao(recirculacao)}`);
+    assert.ok(Math.abs(vazao(entrada) - vazao(saida)) < 1e-6, 'Entra = sai');
+    assert.ok(Math.abs(trocador.fluxoReal - vazao(entrada)) < 1e-6, `O trocador vê só o que entra: ${trocador.fluxoReal}`);
+});
+
+test('ramos planos: duas bombas de ΔP fixo em paralelo dividem igual já no primeiro passo; com canos reais não muda', () => {
+    const montar = (canoReal) => {
+        const engine = createEngine();
+        const fonte = new FonteLogica('F-par', 'F-par', 0, 0);
+        const dreno = new DrenoLogico('D-par', 'D-par', 300, 0);
+        fonte.pressaoFonteBar = 0.5;
+        fonte.vazaoMaxima = 32;
+        dreno.pressaoSaidaBar = 0;
+        const bombas = [1, 2].map((i) => {
+            const bomba = new BombaLogica(`B-par-${i}`, `B-par-${i}`, 100, i * 50);
+            bomba.modoCurva = 'dpFixo';
+            bomba.pressaoMaxima = 2;
+            bomba.grauAcionamento = 100;
+            bomba.acionamentoEfetivo = 100;
+            return bomba;
+        });
+        [fonte, dreno, ...bombas].forEach((component) => engine.add(component));
+        const opcoes = canoReal ? { comprimentoM: 10, diameterM: 0.08 } : {};
+        const conexoes = bombas.flatMap((bomba) => [conectarRamo(engine, fonte, bomba, opcoes), conectarRamo(engine, bomba, dreno, opcoes)]);
+        // Histórico assimétrico (10 | 22 L/s) nos canos e nas bombas.
+        conexoes.forEach((conexao, i) => { conexao.transientFlowLps = i < 2 ? 10 : 22; });
+        engine.globalHydraulicSolver.previousComponentLinkFlows.set(`pump:${bombas[0].id}`, 10);
+        engine.globalHydraulicSolver.previousComponentLinkFlows.set(`pump:${bombas[1].id}`, 22);
+        engine.resolveHydraulicNetwork(0.1);
+        return conexoes.map((conexao) => engine.getConnectionState(conexao).flowLps);
+    };
+
+    const ideal = montar(false);
+    ideal.forEach((vazao, i) => assert.ok(Math.abs(vazao - 16) < 1e-6, `cano ideal ${i}: ${vazao} em vez de 16`));
+
+    // Com cano de 10 m a divisão é determinada pela inércia de cada ramo: o 1º passo segue o histórico
+    // (física, não indeterminação) e a projeção não pode igualá-la.
+    const real = montar(true);
+    assert.ok(Math.abs(real[0] - real[2]) > 5, `Transiente inercial preservado: ${real.map((v) => v.toFixed(3)).join(' | ')}`);
+    assert.ok(Math.abs((real[0] + real[2]) - 32) < 1e-3, 'A soma segue no teto da fonte');
+});
+
+test('ramos planos: tanque aberto com dois drenos ideais não oscila em rodada longa', () => {
+    const engine = createEngine();
+    const fonte = new FonteLogica('F-osc', 'F-osc', 0, 0);
+    const tanque = new TanqueLogico('T-osc', 'T-osc', 160, 0);
+    engine.add(fonte);
+    engine.add(tanque);
+    conectarRamo(engine, fonte, tanque);
+    const saidas = [0, 80].map((y, i) => {
+        const dreno = new DrenoLogico(`D-osc-${i}`, `D-osc-${i}`, 400, y);
+        engine.add(dreno);
+        return conectarRamo(engine, tanque, dreno);
+    });
+    for (let passo = 0; passo < 2000; passo += 1) engine.tickPipeline.advance(0.1);
+    const faixas = saidas.map(() => ({ min: Infinity, max: -Infinity }));
+    for (let passo = 0; passo < 500; passo += 1) {
+        engine.tickPipeline.advance(0.1);
+        saidas.forEach((conexao, i) => {
+            const vazao = engine.getConnectionState(conexao).flowLps;
+            faixas[i].min = Math.min(faixas[i].min, vazao);
+            faixas[i].max = Math.max(faixas[i].max, vazao);
+        });
+    }
+    faixas.forEach((faixa, i) => {
+        assert.ok(faixa.max - faixa.min < 1e-3, `saída ${i + 1} oscila entre ${faixa.min} e ${faixa.max} L/s`);
+    });
+    const finais = saidas.map((conexao) => engine.getConnectionState(conexao).flowLps);
+    assert.ok(Math.abs(finais[0] - finais[1]) < 1e-3, `Divisão igual: ${finais.join(' | ')}`);
+});
+
+// Revisão do agy (2026-12-02): pontos em que o vaso passante ainda era tratado como reservatório.
+test('vaso passante: nao e fronteira de pressao na analise de rede (malha fechada flutuante)', () => {
+    const engine = createEngine();
+    const bomba = new BombaLogica('P-loop-pass', 'P-loop-pass', 0, 0);
+    const tanque = new TanqueLogico('T-loop-pass', 'T-loop-pass', 140, 0);
+    tanque.tipoTanque = 'fechado';
+    [bomba, tanque].forEach((component) => engine.add(component));
+    const connections = [
+        new ConnectionModel({ sourceId: bomba.id, targetId: tanque.id }),
+        new ConnectionModel({ sourceId: tanque.id, targetId: bomba.id })
+    ];
+    bomba.grauAcionamento = 100;
+    bomba.acionamentoEfetivo = 100;
+    bomba.conectarSaida(tanque);
+    tanque.conectarSaida(bomba);
+
+    const analisar = () => buildNetworkDiagnosticState(analyzeHydraulicNetwork({
+        componentes: [bomba, tanque],
+        conexoes: connections
+    }));
+    assert.equal(analisar().code, 'floating_active_closed_loop', 'passante: a malha não tem referência de pressão');
+    engine.setUsarTanqueReal(true);
+    assert.notEqual(analisar().code, 'floating_active_closed_loop', 'colchão de gás: o vaso fixa a pressão');
+});
+
+test('vaso passante sem entrada nao supre a bomba: succao sem liquido em vez de cavitar', () => {
+    const engine = createEngine();
+    const tanque = new TanqueLogico('T-sem-entrada', 'T', 0, 0);
+    const bomba = new BombaLogica('B-sem-entrada', 'B', 100, 0);
+    const dreno = new DrenoLogico('D-sem-entrada', 'D', 200, 0);
+    tanque.tipoTanque = 'fechado';
+    tanque.volumeAtual = 500;
+    bomba.grauAcionamento = 100;
+    bomba.acionamentoEfetivo = 100;
+    [tanque, bomba, dreno].forEach((component) => engine.add(component));
+    tanque.conectarSaida(bomba);
+    engine.addConnection(new ConnectionModel({ sourceId: tanque.id, targetId: bomba.id }));
+    bomba.conectarSaida(dreno);
+    engine.addConnection(new ConnectionModel({ sourceId: bomba.id, targetId: dreno.id }));
+    runPhysicsSteps(engine, 10, 0.1);
+    assert.ok(bomba.fluxoReal < 1e-6, `Nada passa: ${bomba.fluxoReal}`);
+    assert.equal(bomba.sucaoSemLiquido, true, 'A bomba acusa falta de líquido');
+});
+
+test('desligar Tanque real com a simulacao pausada devolve a valvula do controle de nivel ao manual', () => {
+    const engine = createEngine();
+    engine.setUsarTanqueReal(true);
+    const fonte = new FonteLogica('F-pid-pausa', 'F', 0, 0);
+    const tanque = new TanqueLogico('T-pid-pausa', 'T', 100, 0);
+    const valvula = new ValvulaLogica('V-pid-pausa', 'V', 200, 0);
+    const dreno = new DrenoLogico('D-pid-pausa', 'D', 300, 0);
+    fonte.pressaoFonteBar = 2;
+    fonte.vazaoMaxima = 5;
+    tanque.tipoTanque = 'fechado';
+    tanque.volumeAtual = 300;
+    [fonte, tanque, valvula, dreno].forEach((component) => engine.add(component));
+    [[fonte, tanque], [tanque, valvula], [valvula, dreno]].forEach(([source, target]) => {
+        source.conectarSaida(target);
+        engine.addConnection(new ConnectionModel({ sourceId: source.id, targetId: target.id }));
+    });
+    tanque.setSetpointAtivo(true);
+    assert.equal(tanque.setpointAtivo, true, 'o controle ativa com a válvula de saída');
+    for (let i = 0; i < 20; i += 1) engine.tickPipeline.advance(0.1);
+    assert.equal(valvula.estaControladaPorSetpoint(), true, 'no modo real o PID captura a válvula');
+
+    engine.isRunning = false;
+    engine.setUsarTanqueReal(false);
+    assert.equal(valvula.estaControladaPorSetpoint(), false, 'passante: a válvula volta ao manual mesmo pausado');
+    assert.equal(tanque.setpointAtivo, true, 'o setpoint fica guardado');
+});
+
+test('exportacao leva a coluna Tanque real', async () => {
+    const { buildExportHtml } = await import('../js/presentation/export/SimulationDataExporter.js');
+    const engine = createEngine();
+    engine.setUsarTanqueReal(true);
+    const html = buildExportHtml(engine);
+    assert.match(html, /Tanque real/);
+    assert.match(html, /Ligado/);
+});
+
+// Contraexemplos da revisão do agy para o conjunto ativo "prende todos de uma vez".
+test('ramos planos: norma minima com Q >= 0 acha o otimo nos aneis do agy', () => {
+    const solver = createEngine().globalHydraulicSolver;
+    const resolver = (ramos, vazoes) => {
+        const links = ramos.map(([from, to], index) => ({ from, to, index }));
+        const nodeIds = [...new Set(ramos.flat())];
+        const resultado = solver.solveMinimumNormWithNonNegativity(links, nodeIds, Float64Array.from(vazoes));
+        assert.ok(resultado, 'o QP tem solução');
+        return links.map((link) => resultado.get(link));
+    };
+    const perto = (obtido, esperado, label) => obtido.forEach((valor, i) => {
+        assert.ok(Math.abs(valor - esperado[i]) < 1e-9, `${label} ramo ${i}: ${valor} em vez de ${esperado[i]}`);
+    });
+
+    // A → B → C → A com saldos (+10, −9, −1) e circulação presa (15, 6, 5). Prender e2 e e3 juntos isolava C.
+    perto(resolver([['A', 'B'], ['B', 'C'], ['C', 'A']], [15, 6, 5]), [10, 1, 0], 'anel de 3 nós');
+
+    // O mesmo anel com o atalho A → D → C e saldos (+10, −5, −5, 0): o ótimo (ΣQ² = 68,75) só prende e3.
+    perto(
+        resolver([['A', 'B'], ['B', 'C'], ['C', 'A'], ['A', 'D'], ['D', 'C']], [12, 7, 5, 3, 3]),
+        [6.25, 1.25, 0, 3.75, 3.75],
+        'anel com atalho'
+    );
+});
+
+test('ramos planos: deteccao estrutural (valvula aberta com Q = 0 nao e plana; bomba de ΔP fixo parada e)', () => {
+    const engine = createEngine();
+    const solver = engine.globalHydraulicSolver;
+    const valvula = new ValvulaLogica('V-plana', 'V', 0, 0);
+    const bomba = new BombaLogica('B-plana', 'B', 0, 0);
+    const tanque = new TanqueLogico('T-plano', 'T', 0, 0);
+    tanque.tipoTanque = 'fechado';
+    [valvula, bomba, tanque].forEach((component) => engine.add(component));
+    bomba.grauAcionamento = 100;
+    bomba.acionamentoEfetivo = 100;
+
+    const linkValvula = solver.createValveLink(valvula, 'a', 'b');
+    assert.ok(linkValvula.lossCoeff > 0, 'a válvula padrão tem perda');
+    assert.equal(solver.isStructurallyFlatLink(linkValvula), false);
+
+    const linkBomba = solver.createPumpLink(bomba, 'a', 'b');
+    assert.equal(solver.isStructurallyFlatLink(linkBomba), false, 'curva parabólica não é plana');
+    bomba.modoCurva = 'dpFixo';
+    assert.equal(solver.isStructurallyFlatLink(solver.createPumpLink(bomba, 'a', 'b')), true, 'ΔP fixo é plano mesmo em Q = 0');
+
+    assert.equal(solver.isStructurallyFlatLink(solver.createTankPassthroughLink(tanque, 'a', 'b')), true);
+});
+
+// 2ª revisão do agy: paralelo com nó intermediário partindo de zero, K2,2 e bomba parada com ruído negativo.
+test('ramos planos: norma minima acha o otimo partindo de ramos em zero (paralelo com no intermediario, K2,2)', () => {
+    const solver = createEngine().globalHydraulicSolver;
+    const resolver = (ramos, vazoes) => {
+        const links = ramos.map(([from, to], index) => ({ from, to, index }));
+        const nodeIds = [...new Set(ramos.flat())];
+        const resultado = solver.solveMinimumNormWithNonNegativity(links, nodeIds, Float64Array.from(vazoes));
+        assert.ok(resultado, 'o QP tem solução');
+        return links.map((link) => resultado.get(link));
+    };
+    const perto = (obtido, esperado, label) => obtido.forEach((valor, i) => {
+        assert.ok(Math.abs(valor - esperado[i]) < 1e-9, `${label} ramo ${i}: ${valor} em vez de ${esperado[i]}`);
+    });
+    perto(resolver([['S', 'T'], ['S', 'X'], ['X', 'T']], [10, 0, 0]), [20 / 3, 10 / 3, 10 / 3], 'paralelo com nó intermediário');
+    perto(resolver([['A', 'B'], ['D', 'C'], ['A', 'C'], ['D', 'B']], [10, 10, 0, 0]), [5, 5, 5, 5], 'K2,2');
+    // Duas bombas em paralelo (cano, bomba, cano) com a 2ª parada e ruído negativo na bomba.
+    perto(
+        resolver([['F', 'B1i'], ['B1i', 'B1o'], ['B1o', 'D'], ['F', 'B2i'], ['B2i', 'B2o'], ['B2o', 'D']], [32, 32, 32, 0, -1e-8, 0]),
+        [16, 16, 16, 16, 16, 16],
+        'bombas em paralelo com 32 | 0'
+    );
+});
+
+test('ramos planos: norma minima com Q >= 0 bate a forca bruta em grafos aleatorios', () => {
+    const solver = createEngine().globalHydraulicSolver;
+    let semente = 12345;
+    const aleatorio = () => {
+        semente = (semente * 1103515245 + 12345) % 2147483648;
+        return semente / 2147483648;
+    };
+    const nos = ['A', 'B', 'C', 'D', 'E'];
+    for (let caso = 0; caso < 300; caso += 1) {
+        const quantidade = 4 + Math.floor(aleatorio() * 4);
+        const ramos = [];
+        while (ramos.length < quantidade) {
+            const de = nos[Math.floor(aleatorio() * nos.length)];
+            const para = nos[Math.floor(aleatorio() * nos.length)];
+            if (de !== para) ramos.push([de, para]);
+        }
+        // Vazão de partida factível (≥ 0), metade dos ramos em zero.
+        const vazoes = ramos.map(() => (aleatorio() < 0.5 ? 0 : Math.round(aleatorio() * 20)));
+        const links = ramos.map(([from, to], index) => ({ from, to, index }));
+        const nodeIds = [...new Set(ramos.flat())];
+        const saldo = new Map(nodeIds.map((id) => [id, 0]));
+        links.forEach((link) => {
+            saldo.set(link.from, saldo.get(link.from) + vazoes[link.index]);
+            saldo.set(link.to, saldo.get(link.to) - vazoes[link.index]);
+        });
+
+        // Força bruta: o ótimo é a melhor solução de norma mínima factível entre todas as faces (ramos em zero).
+        let melhor = Infinity;
+        for (let mascara = 0; mascara < (1 << links.length); mascara += 1) {
+            const livres = links.filter((link) => !(mascara & (1 << link.index)));
+            const r = solver.minimumNormFlows(livres, saldo);
+            if (!r) continue;
+            const valores = livres.map((link) => r.flows.get(link));
+            if (valores.some((q) => q < -1e-9)) continue;
+            melhor = Math.min(melhor, valores.reduce((s, q) => s + (q * q), 0));
+        }
+
+        const resultado = solver.solveMinimumNormWithNonNegativity(links, nodeIds, Float64Array.from(vazoes));
+        assert.ok(resultado, `caso ${caso}: o QP tem solução`);
+        const norma = links.reduce((s, link) => s + (resultado.get(link) ** 2), 0);
+        links.forEach((link) => assert.ok(resultado.get(link) >= 0, `caso ${caso}: vazão negativa`));
+        nodeIds.forEach((id) => {
+            const fecha = links.reduce((s, link) => s
+                + (link.from === id ? resultado.get(link) : 0) - (link.to === id ? resultado.get(link) : 0), 0);
+            assert.ok(Math.abs(fecha - saldo.get(id)) < 1e-6, `caso ${caso}: saldo do nó ${id}`);
+        });
+        assert.ok(norma <= melhor + 1e-6, `caso ${caso}: norma ${norma} acima do ótimo ${melhor} (${JSON.stringify(ramos)} ${vazoes})`);
+    }
 });
 
 // ---------------------------------------------------------------------------

@@ -77,6 +77,35 @@ export class TanqueLogico extends ComponenteFisico {
         this._tempoCandidatoSaturacao = 0;
     }
 
+    // Vaso fechado com o toggle "Tanque real" desligado (padrão): passante, como o tanque do DWSIM
+    // estacionário (P saída = P entrada, sem acúmulo). Pré-carga, PSV e controle de nível não atuam.
+    // Ligado, vale o colchão de gás (Boyle). O tanque aberto não muda (≈ tanque dinâmico do DWSIM).
+    // `usarTanqueReal` opcional: quem já tem o contexto (solver, métricas) passa a flag e evita montar outro.
+    isPassante(usarTanqueReal = undefined) {
+        if (this.tipoTanque !== TIPO_TANQUE_FECHADO) return false;
+        const real = usarTanqueReal ?? this.getSimulationContext?.()?.usarTanqueReal;
+        return real !== true;
+    }
+
+    // Ao entrar no modo passante (toggle desligado ou tipo trocado para fechado, inclusive com a simulação
+    // pausada), devolve os atuadores capturados pelo controle de nível ao comando manual.
+    sincronizarModoPassante() {
+        if (!this.isPassante()) return;
+        // Sem nível variável não há PSV nem ladrão atuando (o passo do passante também zera os dois).
+        this.vazaoAlivioLps = 0;
+        this.vazaoTransbordoLps = 0;
+        if (this._valvulasControleNivel.size > 0 || this._bombasMantidasControleNivel.size > 0) {
+            this._liberarValvulasControleNivel();
+            this._liberarBombasControleNivel();
+        }
+        this.resetControlador();
+    }
+
+    // O controle de nível só atua com nível variável: no passante o volume é constante.
+    isControleNivelAtuante() {
+        return this.setpointAtivo === true && !this.isPassante();
+    }
+
     getNivelNormalizado() {
         return this.capacidadeMaxima > 0 ? clamp(this.volumeAtual / this.capacidadeMaxima, 0, 1) : 0;
     }
@@ -121,6 +150,8 @@ export class TanqueLogico extends ComponenteFisico {
     }
 
     temLiquidoDisponivelSaida(considerarAlturaBocal = true) {
+        // Passante: o que entra sai, sem depender do inventário.
+        if (this.isPassante()) return true;
         return this.getVolumeDisponivelSaidaL(considerarAlturaBocal) > EPSILON_FLOW;
     }
 
@@ -254,6 +285,8 @@ export class TanqueLogico extends ComponenteFisico {
     }
 
     getFluidoSaidaAtual(fallback = null) {
+        // Passante: sai a mistura que entra (sem a defasagem do CSTR).
+        if (this.isPassante()) return this.getFluidoEntradaMisturado(fallback || this.getFluidoConteudo());
         if (this.volumeAtual > EPSILON_FLOW) return this.getFluidoConteudo();
         return this.getFluidoEntradaMisturado(fallback || this.getFluidoConteudo());
     }
@@ -636,12 +669,12 @@ export class TanqueLogico extends ComponenteFisico {
     }
 
     isBombaControladaPorSetpoint(bomba) {
-        if (!this.setpointAtivo || !(bomba instanceof BombaLogica)) return false;
+        if (!this.isControleNivelAtuante() || !(bomba instanceof BombaLogica)) return false;
         return this._bombasMantidasControleNivel.has(bomba.id);
     }
 
     isValvulaControladaPorSetpoint(valvula) {
-        if (!this.setpointAtivo || !(valvula instanceof ValvulaLogica)) return false;
+        if (!this.isControleNivelAtuante() || !(valvula instanceof ValvulaLogica)) return false;
         const atuadores = this.getAtuadoresControleNivel();
         return atuadores.valvulasEntrada.includes(valvula) || atuadores.valvulasSaida.includes(valvula);
     }
@@ -739,9 +772,9 @@ export class TanqueLogico extends ComponenteFisico {
         this.setpointAtivo = desejaAtivar;
         this.resetControlador();
 
-        if (this.setpointAtivo) {
+        if (this.isControleNivelAtuante()) {
             this._sincronizarBombasMantidasControleNivel(atuadoresAntes.bombas);
-        } else {
+        } else if (!this.setpointAtivo) {
             this._liberarValvulasControleNivel([
                 ...atuadoresAntes.valvulasEntrada,
                 ...atuadoresAntes.valvulasSaida
@@ -765,6 +798,12 @@ export class TanqueLogico extends ComponenteFisico {
     _rodarControlador(dt) {
         this.garantirConsistenciaControleNivel();
         if (!this.setpointAtivo) return;
+        // Passante: o nível não muda, e um PI acumularia erro até saturar os atuadores. Os atuadores
+        // voltam ao comando manual; o setpoint fica guardado para quando o toggle for ligado.
+        if (this.isPassante()) {
+            this.sincronizarModoPassante();
+            return;
+        }
 
         const atuadores = this.getAtuadoresControleNivel();
         const valvulasControle = [...atuadores.valvulasEntrada, ...atuadores.valvulasSaida];
@@ -890,6 +929,19 @@ export class TanqueLogico extends ComponenteFisico {
         const volumeAnteriorL = this.volumeAtual;
         this.lastQin = this.estadoHidraulico.entradaVazaoLps;
         this.lastQout = this.estadoHidraulico.saidaVazaoLps;
+        if (this.isPassante()) {
+            // Volume congelado (o resíduo do solver, ~1e-7 L/s, não é integrado); o conteúdo mostrado
+            // é o que está passando.
+            this.vazaoTransbordoLps = 0;
+            this.vazaoAlivioLps = 0;
+            if (this.lastQin > EPSILON_FLOW) {
+                this.fluidoConteudo = cloneFluido(this.getFluidoEntradaMisturado(this.getFluidoConteudo()));
+            }
+            this.sincronizarMetricasFisicas(this.getFluidoConteudo());
+            this.alertaSaturacao = null;
+            this._notificarVolume();
+            return;
+        }
         const fluidoEntrada = this.getFluidoEntradaMisturado(this.getFluidoConteudo());
         const volumeBalancoL = this.volumeAtual + ((this.lastQin - this.lastQout) * dt);
         // Tanque aberto cheio transborda: o excedente sai pelo ladrão e a massa continua contabilizada.
@@ -937,6 +989,15 @@ export class TanqueLogico extends ComponenteFisico {
         super.sincronizarMetricasFisicas(fluido);
         const context = this.getSimulationContext();
         const fluidoAtual = fluido || context.queries.getComponentFluid?.(this) || context.fluidoOperante;
+        if (this.isPassante(context.usarTanqueReal)) {
+            // Passante: as pressões são as que a rede resolveu nos bocais (P saída = P entrada).
+            const entradaBar = this.estadoHidraulico.pressaoNoPorta?.in;
+            const saidaBar = this.estadoHidraulico.pressaoNoPorta?.out;
+            this.pressaoEntradaAtualBar = Number.isFinite(entradaBar) ? entradaBar : (Number.isFinite(saidaBar) ? saidaBar : 0);
+            this.pressaoSaidaAtualBar = Number.isFinite(saidaBar) ? saidaBar : this.pressaoEntradaAtualBar;
+            this.pressaoFundoBar = this.pressaoEntradaAtualBar;
+            return;
+        }
         this.pressaoFundoBar = this.getPressaoGasBar(fluidoAtual) + this.getPressaoHidrostaticaBar(fluidoAtual);
 
         // O tanque é uma fronteira de pressão: os bocais enxergam o gás do topo mais a coluna de líquido.

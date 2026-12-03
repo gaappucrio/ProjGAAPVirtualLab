@@ -10,7 +10,7 @@ const TOOLTIP_TEXTS = {
             categorias: {
                 pressure: {
                     label: 'Pressão',
-                    hint: 'Unidade usada para exibir e editar pressão.'
+                    hint: 'Unidade usada para exibir e editar pressão. Sem sufixo = manométrica (padrão); abs = absoluta (soma a pressão atmosférica).'
                 },
                 flow: {
                     label: 'Vazão',
@@ -73,10 +73,10 @@ const TOOLTIP_TEXTS = {
             temperaturaFluido: 'Temperatura atual do fluido que escoa neste Cano.'
         },
         componentes: {
-            sourcePressure: 'Pressão manométrica disponível na fronteira de entrada da planta. Valores negativos representam vácuo, até o zero absoluto (−Patm).',
+            sourcePressure: 'Pressão disponível na fronteira de entrada da planta (manométrica, salvo na unidade abs). Abaixo da atmosfera é vácuo, até o zero absoluto.',
             sourceFlow: 'Limite máximo de vazão que a fonte consegue entregar.',
             sourceCurrentFlow: 'Vazão atualmente entregue pela fonte.',
-            sinkPressure: 'Contrapressão manométrica imposta pela fronteira de saída, depois da perda de entrada do dreno. Valores negativos representam vácuo, até o zero absoluto (−Patm).',
+            sinkPressure: 'Contrapressão imposta pela fronteira de saída, depois da perda de entrada do dreno (manométrica, salvo na unidade abs). Abaixo da atmosfera é vácuo, até o zero absoluto.',
             sinkCurrentFlow: 'Vazão atualmente absorvida pela saída.',
             sinkFluid: 'Fluido atualmente recebido na saída.',
             sinkFluidTemperature: 'Temperatura do fluido recebido nesta saída.',
@@ -162,9 +162,10 @@ const TOOLTIP_TEXTS = {
             tankCd: 'Coeficiente de descarga efetivo da saída do tanque.',
             tankNozzleLosses: 'Inclui as perdas singulares dos bocais: 1/Cd² na saída e K = 1 na entrada (energia cinética do jato dissipada no líquido), na velocidade do cano. Desligado (padrão), os bocais não têm perda, como no tanque do DWSIM estacionário.',
             tankLiquidColumn: 'Inclui a coluna de líquido (rho·g·h) na pressão do fundo e dos bocais. Desligado, a pressão do tanque é só a do gás no topo, como no tanque do DWSIM estacionário; um tanque aberto deixa de escoar por gravidade.',
-            tankBottomPressure: 'Pressão manométrica no fundo do tanque: pressão do gás no topo mais a coluna de líquido (rho·g·h).',
+            tankBottomPressure: 'Pressão no fundo do tanque (manométrica, salvo na unidade abs): pressão do gás no topo mais a coluna de líquido (rho·g·h).',
             tankType: 'Aberto: o topo fica à pressão atmosférica e a saída enxerga só a coluna de líquido; cheio, transborda. Fechado: um colchão de gás comprimido (lei de Boyle) pressuriza o vaso, como num tanque hidropneumático.',
-            tankPrecharge: 'Pressão manométrica do gás com o vaso vazio. Ao encher, o gás é comprimido e a pressão sobe na proporção volume total / volume de gás.',
+            tankPrecharge: 'Pressão do gás com o vaso vazio (manométrica, salvo na unidade abs). Ao encher, o gás é comprimido e a pressão sobe na proporção volume total / volume de gás. Pode ser negativa (vácuo parcial), até −Patm (zero absoluto). Só atua com o toggle "Tanque real" ligado.',
+            tankPassthroughNote: 'Tanque real desligado (aba Avançado do painel geral, sem nada selecionado): o vaso fechado é passante, como no estacionário do DWSIM. A pressão de saída é a de entrada, o volume fica constante e a pré-carga, a PSV e o controle de nível não atuam.',
             tankOverflow: 'Vazão que sai pelo ladrão quando o tanque aberto está cheio; a massa continua contabilizada no balanço.',
             tankRelief: 'Válvula de segurança/alívio (PSV) ideal do vaso fechado: quando a pressão do gás atinge este ajuste, ela para de subir e o excedente sai como alívio, contabilizado no balanço. Desligada, o vaso enche até a trava hidráulica (gás no mínimo de 2%) e passa a ver a pressão da rede.',
             tankReliefFlow: 'Vazão que sai pela válvula de alívio (PSV) do vaso fechado; a massa continua contabilizada no balanço.',
@@ -187,7 +188,7 @@ const TOOLTIP_TEXTS = {
             categorias: {
                 pressure: {
                     label: 'Pressure',
-                    hint: 'Unit used to display and edit pressure.'
+                    hint: 'Unit used to display and edit pressure. No suffix = gauge (default); abs = absolute (adds atmospheric pressure).'
                 },
                 flow: {
                     label: 'Flow',
@@ -250,10 +251,10 @@ const TOOLTIP_TEXTS = {
             temperaturaFluido: 'Current temperature of the fluid flowing in this line.'
         },
         componentes: {
-            sourcePressure: 'Gauge pressure available at the plant inlet boundary. Negative values mean vacuum, down to absolute zero (−Patm).',
+            sourcePressure: 'Pressure available at the plant inlet boundary (gauge, except in the abs unit). Below atmospheric is vacuum, down to absolute zero.',
             sourceFlow: 'Maximum flow limit the source can deliver.',
             sourceCurrentFlow: 'Flow currently delivered by the source.',
-            sinkPressure: 'Gauge backpressure imposed by the outlet boundary, after the sink inlet loss. Negative values mean vacuum, down to absolute zero (−Patm).',
+            sinkPressure: 'Backpressure imposed by the outlet boundary, after the sink inlet loss (gauge, except in the abs unit). Below atmospheric is vacuum, down to absolute zero.',
             sinkCurrentFlow: 'Flow currently absorbed by the outlet.',
             sinkFluid: 'Fluid currently received at the outlet.',
             sinkFluidTemperature: 'Temperature of the fluid received at this outlet.',
@@ -339,9 +340,10 @@ const TOOLTIP_TEXTS = {
             tankCd: 'Effective discharge coefficient of the tank outlet.',
             tankNozzleLosses: 'Includes the nozzle minor losses: 1/Cd² at the outlet and K = 1 at the inlet (jet kinetic energy dissipated in the liquid), at the pipe velocity. When off (default), the nozzles are lossless, like the DWSIM steady-state tank.',
             tankLiquidColumn: 'Includes the liquid column (rho·g·h) in the bottom and nozzle pressures. When off, the tank pressure is only the gas pressure at the top, like the DWSIM steady-state tank; an open tank no longer drains by gravity.',
-            tankBottomPressure: 'Gauge pressure at the tank bottom: gas pressure at the top plus the liquid column (rho·g·h).',
+            tankBottomPressure: 'Pressure at the tank bottom (gauge, except in the abs unit): gas pressure at the top plus the liquid column (rho·g·h).',
             tankType: "Open: the top is at atmospheric pressure and the outlet only sees the liquid column; when full, it overflows. Closed: a compressed gas cushion (Boyle's law) pressurizes the vessel, like a hydropneumatic tank.",
-            tankPrecharge: 'Gauge gas pressure with the vessel empty. As it fills, the gas is compressed and the pressure rises in proportion to total volume / gas volume.',
+            tankPrecharge: 'Gas pressure with the vessel empty (gauge, except in the abs unit). As it fills, the gas is compressed and the pressure rises in proportion to total volume / gas volume. It can be negative (partial vacuum), down to −Patm (absolute zero). Only acts with the "Real tank" toggle on.',
+            tankPassthroughNote: 'Real tank off (Advanced tab of the general panel, with nothing selected): the closed vessel is a pass-through, as in DWSIM steady state. Outlet pressure equals inlet pressure, the volume stays constant and the pre-charge, PSV and level control do not act.',
             tankOverflow: 'Flow leaving through the overflow when the open tank is full; the mass is still accounted for in the balance.',
             tankRelief: 'Ideal pressure safety/relief valve (PSV) of the closed vessel: when the gas pressure reaches this setting it stops rising and the excess leaves as relief, accounted for in the balance. When off, the vessel fills up to the hydraulic lock (gas at the 2% minimum) and then sees the network pressure.',
             tankReliefFlow: 'Flow leaving through the closed vessel relief valve (PSV); the mass is still accounted for in the balance.',
@@ -375,6 +377,8 @@ const TEXTS = {
             importFlowchartError: 'Nao foi possivel importar o fluxograma.',
             importDwsim: 'Importar DWSIM',
             importDwsimTitle: 'Importa uma simulação do DWSIM (.dwxmz ou .dwxm), traduzindo componentes e conexões para o laboratório.',
+            importDwsimPassThrough: 'Tanque passante',
+            importDwsimPassThroughTitle: 'Vale para a próxima importação do DWSIM. Ligado (padrão): o tanque entra como vaso fechado passante, como no DWSIM estacionário (a pressão de saída é a de entrada; deixe "Tanque real" desligado). Desligado: entra atmosférico, como no DWSIM dinâmico.',
             importDwsimError: 'Não foi possível importar o arquivo DWSIM.',
             importDwsimEmpty: 'Nenhum componente compatível foi encontrado no arquivo DWSIM.',
             importDwsimSuccess: ({ count }) => `Importação DWSIM concluída: ${count} componente(s) criado(s).`,
@@ -388,6 +392,8 @@ const TEXTS = {
             npshaRealisticTitle: 'Desligado (padrão do DWSIM): NPSHa = (P − Pv)/ρg, só a parcela estática. Ligado: soma a carga de velocidade v²/2g na sucção da bomba.',
             benchActuator: 'Atuador de bancada real',
             benchActuatorTitle: 'Desligado (padrão do DWSIM): a válvula responde ao comando na hora ou após o atraso do atuador, e a bomba muda de rotação na hora. Ligado: usa o tempo de curso finito (rampa) das válvulas e a rampa de rotação das bombas.',
+            realTank: 'Tanque real (colchão de gás)',
+            realTankTitle: 'Só afeta o tanque fechado (o aberto não muda). Desligado (padrão do DWSIM): o tanque fechado é passante, como no estacionário do DWSIM: a pressão de saída é a de entrada, o volume fica constante e a pré-carga, a PSV e o controle de nível não atuam. Ligado: vaso com colchão de gás (Boyle) a partir da pré-carga, com PSV e nível variável.',
             transientState: 'Regime transiente',
             overflowState: ({ items }) => `⚠ Perda de massa · ${items}`,
             overflowItem: ({ tag, flow }) => `${tag} transborda ${flow}`,
@@ -539,6 +545,8 @@ const TEXTS = {
             importFlowchartError: 'The flowchart could not be imported.',
             importDwsim: 'Import DWSIM',
             importDwsimTitle: 'Imports a DWSIM simulation (.dwxmz or .dwxm), translating components and connections into the lab.',
+            importDwsimPassThrough: 'Pass-through tank',
+            importDwsimPassThroughTitle: 'Applies to the next DWSIM import. On (default): the tank is imported as a closed pass-through vessel, as in DWSIM steady state (outlet pressure equals inlet pressure; keep "Real tank" off). Off: it is imported as atmospheric, as in DWSIM dynamic mode.',
             importDwsimError: 'The DWSIM file could not be imported.',
             importDwsimEmpty: 'No compatible components were found in the DWSIM file.',
             importDwsimSuccess: ({ count }) => `DWSIM import complete: ${count} component(s) created.`,
@@ -552,6 +560,8 @@ const TEXTS = {
             npshaRealisticTitle: 'Off (DWSIM default): NPSHa = (P − Pv)/ρg, static part only. On: adds the velocity head v²/2g at the pump suction.',
             benchActuator: 'Real bench actuator',
             benchActuatorTitle: 'Off (DWSIM default): the valve responds to the command immediately or after the actuator delay, and the pump changes speed immediately. On: uses the finite stroke time (ramp) of the valves and the speed ramp of the pumps.',
+            realTank: 'Real tank (gas cushion)',
+            realTankTitle: 'Only affects the closed tank (the open one is unchanged). Off (DWSIM default): the closed tank is a pass-through, as in DWSIM steady state: outlet pressure equals inlet pressure, the volume stays constant and the pre-charge, PSV and level control do not act. On: vessel with a gas cushion (Boyle) from the pre-charge, with PSV and variable level.',
             transientState: 'Transient state',
             overflowState: ({ items }) => `⚠ Mass loss · ${items}`,
             overflowItem: ({ tag, flow }) => `${tag} overflows ${flow}`,
@@ -828,6 +838,8 @@ const LEGACY_PT_TO_EN = {
     'Água': 'Water',
     'Óleo leve': 'Light oil',
     'Glicol 30%': 'Glycol 30%',
+    'Óleo ISO VG 32': 'ISO VG 32 oil',
+    'Etilenoglicol 30%': 'Ethylene glycol 30%',
     'Pressão de alimentação': 'Feed pressure',
     'Vazão máxima': 'Maximum flow',
     'Modo da pressão': 'Pressure mode',
@@ -1116,7 +1128,9 @@ const LEGACY_PT_TO_EN = {
 const FLUID_NAME_VARIANTS = {
     'Água': ['Água', 'Water'],
     'Óleo leve': ['Óleo leve', 'Light oil'],
-    'Glicol 30%': ['Glicol 30%', 'Glycol 30%']
+    'Glicol 30%': ['Glicol 30%', 'Glycol 30%'],
+    'Óleo ISO VG 32': ['Óleo ISO VG 32', 'ISO VG 32 oil'],
+    'Etilenoglicol 30%': ['Etilenoglicol 30%', 'Ethylene glycol 30%']
 };
 
 let currentLanguage = readStoredLanguage();

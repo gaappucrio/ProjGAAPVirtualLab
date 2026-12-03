@@ -85,6 +85,10 @@ export class HydraulicNetworkContext {
         return this.engine.usarAtuadorBancadaReal === true;
     }
 
+    get usarTanqueReal() {
+        return this.engine.usarTanqueReal === true;
+    }
+
     resetHydraulicState() {
         this.engine.resetHydraulicState();
     }

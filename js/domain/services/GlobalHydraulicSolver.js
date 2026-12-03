@@ -61,6 +61,9 @@ const PUMP_CURVE_RANGE_TOLERANCE = 1e-4;
 const MIN_TANK_GAS_SLOPE_BAR_PER_L = 1e-3;
 const CAVITY_MAX_PIPE_VOLUME_FRACTION = 1;
 const CAVITY_MIN_VOLUME_L = 1e-9;
+// Projeção de norma mínima nos ramos planos (cano de 0 m, trocador com K = 0, bomba de ΔP fixo).
+const FLAT_PROJECTION_MIN_CHANGE_LPS = 1e-9;
+const FLAT_PROJECTION_NOISE_LPS = 1e-8;
 
 function isStream2Port(portId) {
     return portId === 'in2' || portId === 'out2' || portId === '2';
@@ -188,6 +191,7 @@ export class GlobalHydraulicSolver {
 
         const network = this.buildNetwork(dt);
         const solution = this.solveNetwork(network);
+        this.projectFlatBranchesToMinimumNorm(network, solution);
 
         this.writeConnectionStates(network, solution, dt);
         this.propagateConnectionFluids(network, solution);
@@ -269,6 +273,12 @@ export class GlobalHydraulicSolver {
             } else if (component instanceof DrenoLogico) {
                 inputNode.fixedPressureBar = finiteNumber(component.pressaoSaidaBar, 0);
                 inputNode.boundaryKind = 'sink';
+            } else if (component instanceof TanqueLogico && component.isPassante?.(this.context.usarTanqueReal)) {
+                // Vaso fechado passante (padrão do DWSIM): sem fronteira de pressão nem colchão. Os bocais
+                // são nós livres ligados por um ramo interno sem queda (P2 = P1, como no DWSIM estacionário
+                // com ΔP = 0); o que entra sai. Sem boundaryKind de tanque, o grupo fonte → tanque → dreno
+                // continua qualificado para o dreno monitor.
+                addLink(this.createTankPassthroughLink(component, inputNode.id, outputNode.id));
             } else if (component instanceof TanqueLogico) {
                 const fluid = component.getFluidoConteudo?.() || this.context.fluidoOperante;
                 const inletPressureBar = component.getPressaoBocalEntradaBar(fluid, usarAlturaRelativa);
@@ -356,13 +366,14 @@ export class GlobalHydraulicSolver {
         });
     }
 
-    // A indeterminação da divisão só existe com ramos ideais em paralelo (mesmo nó de origem ou de destino).
-    // Um ramo ideal sozinho mantém o valor plano de antes, sem o termo linear mínimo (ver evaluateLink).
+    // A indeterminação da divisão só existe com ramos ideais em paralelo (mesmo nó de origem ou de destino):
+    // o valor de um ramo sem perdas é plano em Q e o Newton soma a mesma correção a todos, então cada ramo
+    // conserva o desvio da vazão de partida. Marca os ramos abertos nessa situação; ver equalizeIdealBranchGuesses.
     markParallelIdealBranches(links) {
         const countBy = (key) => {
             const counts = new Map();
             links.forEach((link) => {
-                if (link.kind !== 'connection' || !link.idealBranch) return;
+                if (link.kind !== 'connection' || !link.idealBranch || !link.open) return;
                 counts.set(link[key], (counts.get(link[key]) || 0) + 1);
             });
             return counts;
@@ -371,8 +382,309 @@ export class GlobalHydraulicSolver {
         const byTo = countBy('to');
         links.forEach((link) => {
             if (link.kind !== 'connection' || !link.idealBranch) return;
-            link.idealBranch = byFrom.get(link.from) > 1 || byTo.get(link.to) > 1;
+            link.idealBranch = link.open && (byFrom.get(link.from) > 1 || byTo.get(link.to) > 1);
         });
+    }
+
+    // A divisão entre ramos ideais em paralelo não pode herdar o histórico (drenos adicionados com a
+    // simulação rodando davam 7,4 | 13,6 | 2,5 | 8,6 L/s em vez de 8 × 4): a vazão de partida desses ramos
+    // vira a média do grupo, e a solução simétrica fica igual a que se obtém após pausar. Só muda o ponto de
+    // partida do Newton, sem somar resistência (um termo linear mínimo deslocava a pressão do colchão do tanque
+    // e fazia a saída de tanque aberto oscilar entre 0,85 e 31,15 m³/h por ramo).
+    equalizeIdealBranchGuesses(links, flows, nodeState) {
+        ['from', 'to'].forEach((key) => {
+            const groups = new Map();
+            links.forEach((link) => {
+                if (!link.idealBranch || !link.open) return;
+                // Só um nó livre acopla os ramos (soma de vazões); num nó de pressão fixa cada ramo é independente,
+                // e igualar ali desfazia a divisão de outro grupo (fonte → 2 drenos mais outra fonte → um deles).
+                if (nodeState.get(link[key])?.fixed !== false) return;
+                if (!groups.has(link[key])) groups.set(link[key], []);
+                groups.get(link[key]).push(link);
+            });
+            groups.forEach((group) => {
+                if (group.length < 2) return;
+                const mean = group.reduce((sum, link) => sum + flows[link.index], 0) / group.length;
+                group.forEach((link) => {
+                    flows[link.index] = mean;
+                });
+            });
+        });
+    }
+
+    // Ramos planos formando laço ou paralelo (recirculação ideal num trocador com K = 0, bombas de ΔP fixo
+    // em paralelo) deixam a rede indeterminada: qualquer vazão circulante nesse laço satisfaz as equações e
+    // o Newton conserva a que vier do histórico. Entre essas soluções, escolhe-se a de norma mínima
+    // (menor Σ Q² nos ramos planos), mantendo o saldo de cada nó e sem vazão negativa (todos os ramos são de
+    // sentido único). É um QP convexo resolvido por conjunto ativo primal: parte da solução do Newton
+    // (factível), anda até o ótimo sem restrição (Laplaciano unitário, Q = φ_de − φ_para) e prende só o ramo
+    // que bloqueia o passo; no ótimo do subproblema, solta o ramo preso de multiplicador negativo.
+    // As pressões não mudam (os ramos são planos). Um componente em que algum ramo mudaria de valor ou uma
+    // bomba mudaria de fator de cavitação fica como o Newton deixou.
+    projectFlatBranchesToMinimumNorm(network, solution) {
+        const { flows, pressures } = solution;
+        const flatLinks = network.links.filter((link) => link.from !== link.to && this.isStructurallyFlatLink(link));
+        if (flatLinks.length < 2) return 0;
+
+        const groups = this.groupLinksByComponent(flatLinks);
+        let changedLinks = 0;
+        groups.forEach((links) => {
+            const nodeIds = [...new Set(links.flatMap((link) => [link.from, link.to]))];
+            // Árvore (ramos = nós − 1): não há laço, a solução já é única.
+            if (links.length < nodeIds.length) return;
+            const projected = this.solveMinimumNormWithNonNegativity(links, nodeIds, flows);
+            if (!projected) return;
+
+            const admissible = links.every((link) => {
+                const nextFlowLps = projected.get(link);
+                // O valor do ramo na vazão projetada tem de fechar com a queda de pressão resolvida. A bomba parada
+                // pode sair do Newton com ruído negativo (lado reverso, 1e3 bar por L/s): folga de 1e-8 L/s.
+                const dropBar = (pressures.get(link.from) ?? 0) - (pressures.get(link.to) ?? 0);
+                const slackBar = STATUS_PRESSURE_TOLERANCE_BAR
+                    + (link.kind === 'pump' ? PUMP_REVERSE_RESISTANCE_BAR_PER_LPS * FLAT_PROJECTION_NOISE_LPS : 0);
+                if (Math.abs(this.evaluateLink(link, nextFlowLps) - dropBar) > slackBar) return false;
+                if (link.kind !== 'pump' || Math.abs(nextFlowLps - flows[link.index]) <= FLAT_PROJECTION_MIN_CHANGE_LPS) return true;
+                // A carga cinética na sucção muda com a vazão: o fator de cavitação resolvido tem de continuar valendo.
+                const suction = this.evaluatePumpSuction(link, nextFlowLps, pressures.get(link.from) ?? 0);
+                return Math.abs(suction.cavitationFactor - link.cavitationFactor) <= CAVITATION_TOLERANCE;
+            });
+            if (!admissible) return;
+
+            links.forEach((link) => {
+                const nextFlowLps = projected.get(link);
+                if (Math.abs(nextFlowLps - flows[link.index]) <= FLAT_PROJECTION_MIN_CHANGE_LPS) return;
+                flows[link.index] = nextFlowLps;
+                changedLinks += 1;
+            });
+        });
+        return changedLinks;
+    }
+
+    // Plano pela estrutura do modelo (e não pela derivada local, que em Q = 0 confunde uma válvula aberta
+    // com um ramo sem perda e não enxerga a bomba de ΔP fixo parada na borda do fluxo reverso).
+    isStructurallyFlatLink(link) {
+        if (!link.open) return false;
+        if (link.kind === 'tank-passthrough') return true;
+        if (link.kind === 'connection') {
+            return link.inertanceBarPerLpsPerS === 0
+                && link.sourceLossCoeff === 0
+                && link.targetLossCoeff === 0
+                && !(finiteNumber(link.connection?.perdaLocalK, 0) > 0)
+                && this.connectionLossBar(link, 1) === 0;
+        }
+        if (link.kind === 'hx' || link.kind === 'valve') return link.lossCoeff === 0;
+        if (link.kind === 'pump') return link.component.usaDeltaPFixo?.() === true;
+        return false;
+    }
+
+    groupLinksByComponent(links) {
+        const parent = new Map();
+        const find = (id) => {
+            let root = id;
+            while (parent.get(root) !== root) root = parent.get(root);
+            parent.set(id, root);
+            return root;
+        };
+        links.forEach((link) => {
+            [link.from, link.to].forEach((id) => {
+                if (!parent.has(id)) parent.set(id, id);
+            });
+            parent.set(find(link.from), find(link.to));
+        });
+        const groups = new Map();
+        links.forEach((link) => {
+            const root = find(link.from);
+            if (!groups.has(root)) groups.set(root, []);
+            groups.get(root).push(link);
+        });
+        return [...groups.values()];
+    }
+
+    // min ½ΣQ² com B·Q = saldo do Newton e Q ≥ 0, por conjunto ativo primal. O ponto de partida é a vazão do
+    // Newton com o ruído negativo (dentro da tolerância de status) zerado, e o saldo é calculado já com ele,
+    // para que o ponto seja exatamente factível. O conjunto ativo começa vazio: prender de saída os ramos em
+    // zero partia o subgrafo (paralelo com nó intermediário) e o ótimo nunca era alcançado. Devolve Map ou null.
+    solveMinimumNormWithNonNegativity(links, nodeIds, flows) {
+        const tolerance = STATUS_FLOW_TOLERANCE_LPS;
+        const balance = new Map(nodeIds.map((id) => [id, 0]));
+        const current = new Map();
+        for (const link of links) {
+            const flowLps = flows[link.index];
+            if (!(flowLps >= -tolerance)) return null;
+            const safeFlowLps = Math.max(0, flowLps);
+            current.set(link, safeFlowLps);
+            balance.set(link.from, balance.get(link.from) + safeFlowLps);
+            balance.set(link.to, balance.get(link.to) - safeFlowLps);
+        }
+
+        const working = new Set();
+        const maxIterations = 4 * links.length + 4;
+        for (let iteration = 0; iteration < maxIterations; iteration += 1) {
+            const free = links.filter((link) => !working.has(link));
+            const result = this.minimumNormFlows(free, balance);
+            if (!result) return null;
+            const { flows: target, potentials, componentOf } = result;
+
+            // Passo até o alvo, parando no primeiro ramo livre que zeraria.
+            let step = 1;
+            let blocking = null;
+            free.forEach((link) => {
+                const from = current.get(link);
+                const to = target.get(link);
+                if (to >= -1e-12) return;
+                const ratio = from <= 0 ? 0 : from / (from - to);
+                if (ratio < step) {
+                    step = ratio;
+                    blocking = link;
+                }
+            });
+            free.forEach((link) => {
+                const next = current.get(link) + (step * (target.get(link) - current.get(link)));
+                current.set(link, Math.max(0, next));
+            });
+            if (blocking) {
+                current.set(blocking, 0);
+                working.add(blocking);
+                continue;
+            }
+
+            // Ótimo do subproblema. Um ramo preso com multiplicador μ = φ_para − φ_de < 0 reduziria a norma se
+            // carregasse vazão; dentro de um componente o φ é único e solta-se o pior.
+            let release = null;
+            let worstMultiplier = -tolerance;
+            working.forEach((link) => {
+                if (componentOf.get(link.from) !== componentOf.get(link.to)) return;
+                const multiplier = potentials.get(link.to) - potentials.get(link.from);
+                if (multiplier < worstMultiplier) {
+                    worstMultiplier = multiplier;
+                    release = link;
+                }
+            });
+            if (release) {
+                working.delete(release);
+                continue;
+            }
+
+            // Entre componentes o nível de φ é livre (α por componente). Os ramos presos que cruzam componentes
+            // pedem α_de − α_para ≤ φ_para − φ_de: sistema de diferenças, viável se não houver ciclo negativo
+            // (Bellman-Ford). Com ciclo negativo, os ramos do ciclo ficam em série entre componentes e
+            // carregar vazão por todos reduz a norma: soltam-se juntos.
+            const cycle = this.findNegativeCrossComponentCycle(working, potentials, componentOf, tolerance);
+            if (cycle) {
+                cycle.forEach((link) => working.delete(link));
+                continue;
+            }
+
+            links.forEach((link) => {
+                if (Math.abs(current.get(link)) < 1e-12) current.set(link, 0);
+            });
+            return current;
+        }
+        return null;
+    }
+
+    // Ciclo de peso negativo no grafo dos componentes com uma aresta C(para) → C(de) de peso φ_para − φ_de
+    // por ramo preso que cruza componentes. Devolve os ramos do ciclo, ou null.
+    findNegativeCrossComponentCycle(working, potentials, componentOf, tolerance) {
+        const edges = [];
+        working.forEach((link) => {
+            const fromComponent = componentOf.get(link.from);
+            const toComponent = componentOf.get(link.to);
+            if (fromComponent === toComponent) return;
+            edges.push({ link, u: toComponent, v: fromComponent, weight: potentials.get(link.to) - potentials.get(link.from) });
+        });
+        if (edges.length === 0) return null;
+        const vertices = [...new Set(edges.flatMap((edge) => [edge.u, edge.v]))];
+        const distance = new Map(vertices.map((vertex) => [vertex, 0]));
+        const predecessor = new Map();
+        let relaxed = null;
+        for (let pass = 0; pass < vertices.length; pass += 1) {
+            relaxed = null;
+            edges.forEach((edge) => {
+                const candidate = distance.get(edge.u) + edge.weight;
+                if (candidate < distance.get(edge.v) - tolerance) {
+                    distance.set(edge.v, candidate);
+                    predecessor.set(edge.v, edge);
+                    relaxed = edge.v;
+                }
+            });
+            if (relaxed === null) return null;
+        }
+        // Ainda relaxou na |V|-ésima passada: há ciclo negativo. Anda |V| vezes para cair dentro dele.
+        let vertex = relaxed;
+        for (let i = 0; i < vertices.length; i += 1) vertex = predecessor.get(vertex).u;
+        const cycle = [];
+        let cursor = vertex;
+        do {
+            const edge = predecessor.get(cursor);
+            cycle.push(edge.link);
+            cursor = edge.u;
+        } while (cursor !== vertex && cycle.length <= edges.length);
+        return cycle;
+    }
+
+    // Vazões de norma mínima nos ramos dados que reproduzem o saldo de cada nó: Q = φ_de − φ_para, com
+    // L·φ = saldo em cada componente conexo (Laplaciano de peso unitário, um nó de referência com φ = 0).
+    // null se o saldo não fecha (um nó ficou sem ramo, ou um componente não soma zero).
+    minimumNormFlows(links, balance) {
+        const tolerance = STATUS_FLOW_TOLERANCE_LPS;
+        const parent = new Map();
+        const find = (id) => {
+            let root = id;
+            while (parent.get(root) !== root) root = parent.get(root);
+            parent.set(id, root);
+            return root;
+        };
+        balance.forEach((_, id) => parent.set(id, id));
+        links.forEach((link) => parent.set(find(link.from), find(link.to)));
+
+        const components = new Map();
+        const componentOf = new Map();
+        balance.forEach((value, id) => {
+            const root = find(id);
+            componentOf.set(id, root);
+            if (!components.has(root)) components.set(root, []);
+            components.get(root).push(id);
+        });
+
+        const potentials = new Map();
+        for (const nodeIds of components.values()) {
+            const total = nodeIds.reduce((sum, id) => sum + balance.get(id), 0);
+            if (Math.abs(total) > tolerance) return null;
+            const size = nodeIds.length - 1;
+            const indexById = new Map(nodeIds.map((id, index) => [id, index]));
+            nodeIds.forEach((id) => potentials.set(id, 0));
+            if (size === 0) continue;
+            const matrix = new Float64Array(size * size);
+            const rhs = new Float64Array(size);
+            nodeIds.forEach((id, index) => {
+                if (index < size) rhs[index] = balance.get(id);
+            });
+            links.forEach((link) => {
+                const from = indexById.get(link.from);
+                const to = indexById.get(link.to);
+                if (from === undefined) return;
+                if (from < size) {
+                    matrix[(from * size) + from] += 1;
+                    if (to < size) matrix[(from * size) + to] -= 1;
+                }
+                if (to < size) {
+                    matrix[(to * size) + to] += 1;
+                    if (from < size) matrix[(to * size) + from] -= 1;
+                }
+            });
+            const solution = solveCholesky(matrix, rhs, size) || solveGaussian(matrix, rhs, size);
+            if (!solution || !solution.every(Number.isFinite)) return null;
+            nodeIds.forEach((id, index) => {
+                if (index < size) potentials.set(id, solution[index]);
+            });
+        }
+
+        return {
+            flows: new Map(links.map((link) => [link, potentials.get(link.from) - potentials.get(link.to)])),
+            potentials,
+            componentOf
+        };
     }
 
     // Existe caminho de ramos abertos (no sentido do fluxo) da fonte até o dreno?
@@ -777,6 +1089,21 @@ export class GlobalHydraulicSolver {
         };
     }
 
+    createTankPassthroughLink(tank, from, to) {
+        return {
+            id: `tank-passthrough:${tank.id}`,
+            kind: 'tank-passthrough',
+            component: tank,
+            from,
+            to,
+            // Para o aviso de pressão de vapor (Pvap e Patm do fluido que passa).
+            fluid: tank.getFluidoSaidaAtual?.(this.context.fluidoOperante) || this.context.fluidoOperante,
+            previousFlowLps: Math.max(0, finiteNumber(this.previousComponentLinkFlows.get(`tank-passthrough:${tank.id}`), 0)),
+            forcedClosed: false,
+            open: true
+        };
+    }
+
     createValveLink(valve, from, to) {
         const parametros = valve.getParametrosHidraulicos();
         const fluid = this.context.getComponentFluid(valve) || this.context.fluidoOperante;
@@ -916,14 +1243,7 @@ export class GlobalHydraulicSolver {
 
     evaluateLink(link, flowLps) {
         if (link.kind === 'connection') {
-            // Ramo ideal (cano de 0 m e nenhum K): o valor é plano em Q, e o Newton só soma a mesma correção
-            // a todos os ramos em paralelo, então a divisão herda o histórico (drenos adicionados com a
-            // simulação rodando davam 7,4 | 13,6 | 2,5 | 8,6 L/s em vez de 8 × 4). O termo linear mínimo,
-            // o mesmo piso da derivada, torna a solução única; só ramos ideais em paralelo o recebem
-            // (markParallelIdealBranches) para não deslocar os demais: os status comparam pressões
-            // com tolerância de 1e-7 bar.
             return (Math.sign(flowLps) * this.connectionLossBar(link, flowLps))
-                + (link.idealBranch ? MIN_LINK_DERIVATIVE_BAR_PER_LPS * flowLps : 0)
                 - link.staticHeadBar
                 + (link.inertiaCoeff * (flowLps - link.previousFlowLps));
         }
@@ -934,6 +1254,8 @@ export class GlobalHydraulicSolver {
             return -this.pumpBoostBar(link, flowLps);
         }
         if (link.kind === 'tank-offset') return link.offsetBar + (TANK_INTERNAL_RESISTANCE_BAR_PER_LPS * flowLps);
+        // Passante sem queda (P2 = P1): o valor é nulo; o piso da derivada no Newton dá a condutância.
+        if (link.kind === 'tank-passthrough') return 0;
         if (link.kind === 'tank-gas') return this.tankGasPressureRiseBar(link, flowLps);
         return Math.sign(flowLps) * link.lossCoeff * kineticPressureBar(Math.abs(flowLps), link.areaM2, link.density);
     }
@@ -949,6 +1271,8 @@ export class GlobalHydraulicSolver {
     initialFlowGuess(link) {
         if (link.tankInternal) return 0;
         if (link.previousFlowLps > EPSILON_FLOW) return link.previousFlowLps;
+        // Ramo interno do vaso passante: sem área própria; o Newton acerta a vazão pela continuidade.
+        if (link.kind === 'tank-passthrough') return EPSILON_FLOW;
         if (link.kind === 'pump') {
             return Math.max(EPSILON_FLOW, 0.5 * link.component.vazaoNominal * link.drive);
         }
@@ -998,6 +1322,9 @@ export class GlobalHydraulicSolver {
         let passes = 0;
 
         const solvePass = () => {
+            // Também a cada passe: um ramo que reabre (updateStatuses) volta com o chute padrão, e sem igualar
+            // de novo o desvio dele em relação aos irmãos ideais seria conservado.
+            this.equalizeIdealBranchGuesses(network.links, flows, nodeState);
             network.links.forEach((link) => {
                 if (link.kind === 'pump') link.cavitationFactor = link.initialCavitationFactor;
             });
@@ -1780,6 +2107,12 @@ export class GlobalHydraulicSolver {
             let fluidForLink;
             if (component instanceof FonteLogica) {
                 const fluid = component.fluidoEntrada || this.context.fluidoOperante;
+                fluidForLink = () => fluid;
+            } else if (component instanceof TanqueLogico && component.isPassante?.(this.context.usarTanqueReal)) {
+                // Passante: sai a mistura do que entra neste passo (sem a defasagem do conteúdo).
+                const fluid = mixIncoming(component)
+                    || component.getFluidoSaidaAtual?.(this.context.fluidoOperante)
+                    || this.context.fluidoOperante;
                 fluidForLink = () => fluid;
             } else if (component instanceof TanqueLogico) {
                 const fluid = component.getFluidoSaidaAtual?.(this.context.fluidoOperante) || this.context.fluidoOperante;

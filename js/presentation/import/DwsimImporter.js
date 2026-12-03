@@ -35,7 +35,11 @@ import {
 } from '../../domain/units/HydraulicUnits.js';
 import { createFluidoFromProperties } from '../../domain/components/Fluido.js';
 import { normalizarAberturaPercentual } from '../../domain/components/ValvulaLogica.js';
-import { TIPO_TANQUE_ATMOSFERICO } from '../../domain/components/TanqueLogico.js';
+import { TIPO_TANQUE_ATMOSFERICO, TIPO_TANQUE_FECHADO } from '../../domain/components/TanqueLogico.js';
+
+// Como o tanque do DWSIM vira no GAAP: vaso fechado passante (padrão; DWSIM estacionário) ou atmosférico (DWSIM dinâmico, Tank.vb).
+// O passante tem P entrada = P saída e exige o toggle "Tanque real" desligado.
+export const DWSIM_TANK_MODEL = Object.freeze({ ATMOSFERICO: 'atmosferico', PASSANTE: 'passante' });
 
 // ----- Conversões de unidade DWSIM -> GAAP -----
 const PA_TO_BAR = 1e-5;
@@ -694,6 +698,20 @@ function pumpStreamFlowM3s(gObj, simObjects) {
     return null;
 }
 
+// Pressão absoluta (Pa) da corrente de entrada (ou, na falta, de saída) do tanque. No estacionário do
+// DWSIM o tanque é passante, então é a pressão do vaso.
+function tankStreamPressurePa(gObj, simObjects) {
+    if (!gObj || !simObjects) return null;
+    const names = [...(gObj.inputs || []).map((c) => c.sourceName), ...(gObj.outputs || []).map((c) => c.targetName)];
+    for (const name of names) {
+        const element = simObjects.get(name)?.element;
+        if (!element) continue;
+        const pressurePa = streamPressurePa(element);
+        if (Number.isFinite(pressurePa) && pressurePa > 0) return pressurePa;
+    }
+    return null;
+}
+
 function pumpParameters(simEl, streamFlowM3s = null, report = NOOP_REPORT) {
     // DWSIM: Pressão em Pa, vazão em m³/s.
     // GAAP:  Pressão em bar, vazão em L/s.
@@ -1215,6 +1233,8 @@ function reportTankControlDifferences(controlInfo, legs, graphicObjects, report)
 function tankParameters(simEl, tankName = '', simObjects = null, tankTag = '', context = {}) {
     const report = context.report || NOOP_REPORT;
     const graphicObjects = context.graphicObjects || null;
+    const passante = context.modeloTanque !== DWSIM_TANK_MODEL.ATMOSFERICO;
+    const streamPressurePaValue = context.streamPressurePa;
     // DWSIM Volume em m³; GAAP capacidadeMaxima em litros.
     const volumeM3 = queryNumeric(simEl, 'Volume', 0)
         || findDimensionValue(simEl, 'Volume')
@@ -1245,6 +1265,17 @@ function tankParameters(simEl, tankName = '', simObjects = null, tankTag = '', c
     // bocal de saída fica no fundo para o GAAP reproduzir essa coluna de líquido.
     const alturaBocalSaidaM = 0;
     const volumeAtualL = (clamp(liquidLevelM, 0, alturaUtilMetros) / alturaUtilMetros) * capacidadeMaximaL;
+
+    // Pré-carga (só vale com o toggle "Tanque real"): a do vaso vazio que, por Boyle, dá a pressão do
+    // DWSIM no volume importado, P_pré,abs = P_DWSIM,abs·(V_gás/V_total). Assim o colchão começa em
+    // equilíbrio com a planta. Pode ser manométrica negativa (vácuo parcial), nunca abaixo de 0 abs.
+    // Sem a pressão da corrente, fica o padrão do componente.
+    let pressaoPreCargaBar;
+    if (Number.isFinite(streamPressurePaValue) && streamPressurePaValue > 0) {
+        const fracaoGas = Math.max(0.02, 1 - (volumeAtualL / capacidadeMaximaL));
+        const preCargaAbsBar = streamPressurePaValue * PA_TO_BAR * fracaoGas;
+        pressaoPreCargaBar = Math.round((preCargaAbsBar - DEFAULT_ATMOSPHERIC_PRESSURE_BAR) * 1e5) / 1e5;
+    }
 
     let setpointAtivo = false;
     let setpoint = 50;
@@ -1285,18 +1316,34 @@ function tankParameters(simEl, tankName = '', simObjects = null, tankTag = '', c
             setpoint = convertSetpoint(directSp, null);
         }
     }
+    if (passante && setpointAtivo) {
+        report.warn('o tanque entra como vaso passante (DWSIM estacionário), com volume constante: o controle de nível importado só atua com "Tanque real" ligado ou com a importação atmosférica.');
+    }
 
     return {
         capacidadeMaxima: capacidadeMaximaL,
         volumeAtual: volumeAtualL,
         volumeInicial: volumeAtualL,
         alturaUtilMetros,
-        // O tanque do DWSIM dinâmico é atmosférico (Tank.vb: pressão de saída = 101325 Pa + ρ·g·nível) e
-        // não tem perda nos bocais, então o coeficiente de saída fica no padrão do componente.
-        tipoTanque: TIPO_TANQUE_ATMOSFERICO,
-        considerarPerdasBocais: false,
+        ...(passante
+            ? {
+                // Estacionário do DWSIM: o tanque é passante (P entrada = P saída); o vaso fechado do
+                // GAAP reproduz isso com o toggle "Tanque real" desligado.
+                coeficienteSaida: 0.82,
+                tipoTanque: TIPO_TANQUE_FECHADO,
+                ...(pressaoPreCargaBar !== undefined ? { pressaoPreCargaBar } : {})
+            }
+            : {
+                // Dinâmico do DWSIM: o tanque é atmosférico (Tank.vb: pressão de saída = 101325 Pa + ρ·g·nível),
+                // então o coeficiente de saída fica no padrão do componente.
+                tipoTanque: TIPO_TANQUE_ATMOSFERICO
+            }),
         // O tanque do DWSIM não tem PSV (a ReliefValve é um equipamento à parte, só dinâmico).
         pressaoAlivioBar: null,
+        // Nem perdas nos bocais (no DWSIM elas só existem como acessório do cano). Sem a chave, o
+        // restore de snapshot antigo liga as perdas (ClipboardController), e só os bocais somavam
+        // ~0,021 bar a 6,6 L/s no TANK-1 do template.
+        considerarPerdasBocais: false,
         alturaBocalEntradaM,
         alturaBocalSaidaM,
         setpointAtivo,
@@ -1744,7 +1791,12 @@ function extractPropertiesFor(gaapType, simObj, gObj = null, simObjects = null, 
     if (gaapType === 'pump') return pumpParameters(element, pumpStreamFlowM3s(gObj, simObjects), report);
     if (gaapType === 'valve') return valveParameters(element, report);
     if (gaapType === 'tank') {
-        return tankParameters(element, gObj?.name, simObjects, gObj?.tag, { report, graphicObjects: context.graphicObjects });
+        return tankParameters(element, gObj?.name, simObjects, gObj?.tag, {
+            report,
+            graphicObjects: context.graphicObjects,
+            modeloTanque: context.modeloTanque,
+            streamPressurePa: tankStreamPressurePa(gObj, simObjects)
+        });
     }
     if (gaapType === 'heat_exchanger') return heatExchangerParameters(element, dwsimType, report);
     if (gaapType === 'source') return sourceParameters(element, report);
@@ -1767,7 +1819,7 @@ function defaultPipeParams() {
  * Traduz o grafo DWSIM em um workspace snapshot GAAP.
  * Retorna { workspace, stats } onde stats contém contadores para feedback ao usuário.
  */
-export function translateDwsimToWorkspace(parsed) {
+export function translateDwsimToWorkspace(parsed, { modeloTanque = DWSIM_TANK_MODEL.PASSANTE } = {}) {
     const { graphicObjects, simObjects } = parsed;
     componentIdCounter = 0;
 
@@ -1806,7 +1858,8 @@ export function translateDwsimToWorkspace(parsed) {
         const tag = pickDisplayTag(gObj, defaultTagFor(gaapType, gObj.objectType));
         const properties = extractPropertiesFor(gaapType, simObj, gObj, simObjects, {
             report: componentReport(report, tag),
-            graphicObjects
+            graphicObjects,
+            modeloTanque
         });
         if (!properties) {
             stats.skipped += 1;
@@ -1850,7 +1903,8 @@ export function translateDwsimToWorkspace(parsed) {
         const tag = pickDisplayTag(gObj, defaultTagFor(gaapType, gObj.objectType));
         const properties = extractPropertiesFor(gaapType, simObj, gObj, simObjects, {
             report: componentReport(report, tag),
-            graphicObjects
+            graphicObjects,
+            modeloTanque
         });
         const id = nextComponentId();
         components.push({
@@ -2330,10 +2384,10 @@ export function arrangeDwsimLayout(components, connections = []) {
  * Importa um arquivo DWSIM, criando componentes e conexões no engine.
  * Usa restoreWorkspaceSnapshot para reaproveitar toda a maquinaria de undo/redo.
  */
-export async function importDwsimDocument(engine, file, { undoManager } = {}) {
+export async function importDwsimDocument(engine, file, { undoManager, modeloTanque } = {}) {
     const xmlText = await readDwsimFile(file);
     const parsed = parseDwsimXml(xmlText);
-    const { workspace, stats } = translateDwsimToWorkspace(parsed);
+    const { workspace, stats } = translateDwsimToWorkspace(parsed, { modeloTanque });
 
     if (workspace.components.length === 0) {
         return { workspace, stats, restored: false };

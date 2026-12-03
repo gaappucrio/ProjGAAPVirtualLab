@@ -15,23 +15,28 @@ export const FLUID_PRESETS = Object.freeze({
         pressaoAtmosfericaBar: DEFAULT_ATMOSPHERIC_PRESSURE_BAR,
         corVisual: '#3498db'
     }),
+    // Óleo hidráulico mineral ISO VG 32 (Shell Tellus S2 MX 32, ficha técnica v4.1): ρ e μ a 25 °C pela
+    // expansão de Cragoe (NBS MP 97) e pela equação de Walther (ASTM D341); cp de Cragoe; Pv desprezível
+    // (piso numérico). Detalhes em Fluido.js (OIL_*). O id fica 'oleo_leve' por compatibilidade com arquivos.
     oleo_leve: Object.freeze({
-        nome: 'Óleo leve',
-        densidade: 860,
+        nome: 'Óleo ISO VG 32',
+        densidade: 847.07,
         temperatura: 25,
-        viscosidadeDinamicaPaS: 0.035,
-        calorEspecificoJkgK: 2000,
-        pressaoVaporBar: 0.003,
+        viscosidadeDinamicaPaS: 0.05542,
+        calorEspecificoJkgK: 1915.8,
+        pressaoVaporBar: 0.0001,
         pressaoAtmosfericaBar: DEFAULT_ATMOSPHERIC_PRESSURE_BAR,
         corVisual: '#f1c40f'
     }),
+    // Etilenoglicol 30% em massa em água (MEGlobal Ethylene Glycol Product Guide, 2013, Figs. 7, 8 e 17);
+    // Pv por Raoult sobre a água (IAPWS-IF97). Detalhes em Fluido.js (GLYCOL_*).
     glicol_30: Object.freeze({
-        nome: 'Glicol 30%',
-        densidade: 1045,
+        nome: 'Etilenoglicol 30%',
+        densidade: 1036.79,
         temperatura: 25,
-        viscosidadeDinamicaPaS: 0.0035,
-        calorEspecificoJkgK: 3800,
-        pressaoVaporBar: 0.02,
+        viscosidadeDinamicaPaS: 0.0018452,
+        calorEspecificoJkgK: 3817.4,
+        pressaoVaporBar: 0.028193,
         pressaoAtmosfericaBar: DEFAULT_ATMOSPHERIC_PRESSURE_BAR,
         corVisual: '#8b5a2b'
     })

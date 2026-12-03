@@ -140,7 +140,8 @@ export function createWorkspaceSnapshot(engine) {
         config: {
             usarAlturaRelativa: engine?.usarAlturaRelativa === true,
             usarNpshaRealista: engine?.usarNpshaRealista === true,
-            usarAtuadorBancadaReal: engine?.usarAtuadorBancadaReal === true
+            usarAtuadorBancadaReal: engine?.usarAtuadorBancadaReal === true,
+            usarTanqueReal: engine?.usarTanqueReal === true
         },
         components: (engine?.componentes || [])
             .map((component) => ({
@@ -196,6 +197,7 @@ export function restoreWorkspaceSnapshot(engine, snapshot, { undoManager } = {})
     engine.setUsarAlturaRelativa?.(snapshot.config?.usarAlturaRelativa === true);
     engine.setUsarNpshaRealista?.(snapshot.config?.usarNpshaRealista === true);
     engine.setUsarAtuadorBancadaReal?.(snapshot.config?.usarAtuadorBancadaReal === true);
+    engine.setUsarTanqueReal?.(snapshot.config?.usarTanqueReal === true);
 
     const workspaceCanvas = document.getElementById('workspace-canvas');
     const componentsById = new Map();

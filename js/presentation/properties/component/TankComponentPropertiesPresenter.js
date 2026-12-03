@@ -26,6 +26,10 @@ import { displayPercent, formatResidenceTime, parsePercentInput } from '../Prope
 import { VALIDATION_LIMITS } from '../../validation/ValidationLimits.js';
 import { calculateTankResidenceTimeS } from '../../../domain/services/ResidenceTime.js';
 import { PRESSAO_ALIVIO_PADRAO_BAR } from '../../../domain/components/TanqueLogico.js';
+import { DEFAULT_ATMOSPHERIC_PRESSURE_BAR } from '../../../domain/units/HydraulicUnits.js';
+
+// Pré-carga mínima: zero absoluto (vácuo parcial é permitido).
+const PRE_CARGA_MINIMA_BAR = -DEFAULT_ATMOSPHERIC_PRESSURE_BAR;
 
 function getTankControlVisualState(active, available) {
     if (active) return 'active';
@@ -69,7 +73,8 @@ export const TANK_PROPERTIES_PRESENTER = {
         const estadoVisualControle = getTankControlVisualState(comp.setpointAtivo, controleNivelDisponivel);
         const fluidoConteudo = comp.getFluidoConteudo?.() || comp.fluidoConteudo;
         const residence = calculateTankResidenceTimeS(comp);
-        const mostrarSintoniaPid = comp.setpointAtivo;
+        // Sintonia só com o controle atuando (no vaso passante o setpoint fica guardado, mas não atua).
+        const mostrarSintoniaPid = comp.isControleNivelAtuante?.() ?? comp.setpointAtivo;
         const fechado = comp.tipoTanque === 'fechado';
         const psvAtiva = comp.pressaoAlivioBar !== null && comp.pressaoAlivioBar !== undefined && comp.pressaoAlivioBar !== '';
 
@@ -126,7 +131,7 @@ export const TANK_PROPERTIES_PRESENTER = {
                 ${makeUnitLabel('Temperatura do Fluido', 'temperature', 'Temperatura do fluido ou mistura atualmente armazenado no tanque.')}
                 <input type="text" id="disp-tank-fluid-temp" title="Temperatura do fluido ou mistura atualmente armazenado no tanque." value="${displayUnitValue('temperature', fluidoConteudo?.temperatura ?? 25, 2)}" disabled>
             </div>
-            <div class="prop-group tank-control-panel is-${estadoVisualControle}" id="grp-sp-main" data-control-state="${estadoVisualControle}" style="border-color:${corBordaControle}; background:${fundoControle};">
+            <div class="prop-group tank-control-panel is-${estadoVisualControle}" id="grp-sp-main" data-control-state="${estadoVisualControle}" style="border-color:${corBordaControle}; background:${fundoControle};${comp.isPassante?.() ? ' display:none;' : ''}">
                 <label class="tank-control-title" ${hintAttr(TOOLTIP.tankPiController)} style="color:#c0392b; font-size:13px; text-transform:uppercase; letter-spacing:0.5px;">
                     Controlador de nível (PID)
                 </label>
@@ -157,9 +162,10 @@ export const TANK_PROPERTIES_PRESENTER = {
                     ]
                 })}
             </div>
+            <p id="nota-passante-tanque" ${hintAttr(TOOLTIP.tankPassthroughNote)} style="display:${comp.isPassante?.() ? 'block' : 'none'}; margin:0 0 8px; font-size:11px; color:#e67e22;">${TOOLTIP.tankPassthroughNote}</p>
             <div class="prop-group" id="grp-precarga-tanque" style="display:${fechado ? 'block' : 'none'};">
                 ${makeUnitLabel('Pré-carga do gás (vaso vazio)', 'pressure', TOOLTIP.tankPrecharge)}
-                <input type="number" id="input-precarga-tanque" ${hintAttr(TOOLTIP.tankPrecharge)} value="${displayEditableUnitValue('pressure', comp.pressaoPreCargaBar, 3)}" step="${displayStep('pressure', 0.1)}" min="${displayBound('pressure', 0)}" max="${displayBound('pressure', 20)}">
+                <input type="number" id="input-precarga-tanque" ${hintAttr(TOOLTIP.tankPrecharge)} value="${displayEditableUnitValue('pressure', comp.pressaoPreCargaBar, 3)}" step="${displayStep('pressure', 0.1)}" min="${displayBound('pressure', PRE_CARGA_MINIMA_BAR)}" max="${displayBound('pressure', 20)}">
             </div>
             <div id="grp-psv-tanque" style="display:${fechado ? 'block' : 'none'};">
             <div class="prop-group">
@@ -228,7 +234,7 @@ export const TANK_PROPERTIES_PRESENTER = {
             const grp = byId('grp-sp-main');
             const statusEl = byId('tank-sp-status-text');
             const spAtivoEl = byId('input-sp-ativo');
-            const mostrarParametrosPid = comp.setpointAtivo ? 'block' : 'none';
+            const mostrarParametrosPid = (comp.isControleNivelAtuante?.() ?? comp.setpointAtivo) ? 'block' : 'none';
             const isDark = document.body.classList.contains('theme-dark');
 
             if (spAtivoEl) {
@@ -246,6 +252,8 @@ export const TANK_PROPERTIES_PRESENTER = {
             }
 
             if (grp) {
+                // Vaso passante: sem nível variável o controle não atua; o grupo some e volta com o modo real.
+                grp.style.display = comp.isPassante?.() ? 'none' : '';
                 syncTankControlVisualState(grp, getTankControlVisualState(comp.setpointAtivo, diagnostico.podeAtivar));
 
                 if (comp.setpointAtivo) {
@@ -374,6 +382,11 @@ export const TANK_PROPERTIES_PRESENTER = {
                 const grupo = byId(id);
                 if (grupo) grupo.style.display = display;
             });
+            const notaPassante = byId('nota-passante-tanque');
+            if (notaPassante) notaPassante.style.display = comp.isPassante?.() ? 'block' : 'none';
+            comp.sincronizarModoPassante?.();
+            // Atualiza o grupo do controle de nível e a linha/selo de SP no canvas para o novo modo.
+            comp.notify(ComponentEventPayloads.setpointUpdate({ ativo: comp.setpointAtivo, bloqueado: false, motivoControle: '' }));
             comp.sincronizarMetricasFisicas();
             setValue('disp-pressao-tanque', displayUnitValue('pressure', comp.pressaoFundoBar, 2));
             notifyPanelRefresh();
@@ -382,7 +395,13 @@ export const TANK_PROPERTIES_PRESENTER = {
         bind('input-precarga-tanque', 'change', (event) => {
             validateInputWithFeedback(
                 event.target,
-                (value, name) => InputValidator.validateNumber(baseFromDisplay('pressure', value), 0, 20, name, 'pressure'),
+                (value, name) => {
+                    // O arredondamento da unidade exibida (ex.: -14,696 psi) pode passar de -Patm por ~1e-5 bar:
+                    // só essa folga é presa no mínimo; abaixo dela o validador recusa normalmente.
+                    const bar = baseFromDisplay('pressure', value);
+                    const ajustado = bar < PRE_CARGA_MINIMA_BAR && bar >= PRE_CARGA_MINIMA_BAR - 1e-3 ? PRE_CARGA_MINIMA_BAR : bar;
+                    return InputValidator.validateNumber(ajustado, PRE_CARGA_MINIMA_BAR, 20, name, 'pressure');
+                },
                 'Pré-carga do gás',
                 (validated) => {
                     comp.pressaoPreCargaBar = validated;

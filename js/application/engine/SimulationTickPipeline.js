@@ -70,7 +70,7 @@ export class SimulationTickPipeline {
         if (!this.engine.isRunning) return;
 
         this.engine.componentes.forEach((component) => {
-            if (!(component instanceof TanqueLogico) || !component.setpointAtivo) return;
+            if (!(component instanceof TanqueLogico) || !component.isControleNivelAtuante()) return;
 
             const notificarEstado = (equipment) => {
                 if (!(equipment instanceof ValvulaLogica)) return;

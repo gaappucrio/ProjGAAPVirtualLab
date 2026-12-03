@@ -1332,3 +1332,160 @@ O sistema já possui suporte funcional para montagem visual, seleção múltipla
   2. **Nova categoria `pressureBaseAbs`:** pressão de vapor e atmosférica já são absolutas na base; usam só o fator da unidade e o rótulo diz "abs" (`kPa abs`), para não se confundirem com a manométrica que usa o mesmo símbolo. `pressureDiff` (ΔP, carga) segue sem referência.
   3. **Testes:** o teste de unidades foi reescrito para o novo esquema (padrão manométrico, 150 kPa, rótulos abs); `kpag` no teste do dreno virou `kpa`. `npm test` 254/254; `validar:dwsim` inalterado (51/81).
   4. **Pendente:** `Testes/validar-dwsim.mjs` ainda usa a unidade `barg` na saída do placar (ferramenta de desenvolvedor); `SimulationDataExporter.js:422` não foi revisado quanto ao rótulo de pressão absoluta; entradas antigas deste arquivo mantêm "barg" como história.
+- Resolvido em 2026-11-24 (revisado em 2026-12-01): divisão da vazão entre ramos ideais em paralelo (`GlobalHydraulicSolver.js`). Sintoma: com cano de 0 m (padrão) e uma fonte com 4 drenos, adicionar os drenos com a simulação rodando dava 7,37 | 13,57 | 2,51 | 8,55 m³/h; pausando e voltando dava 8 × 4.
+  1. **Causa:** num ramo sem perdas (0 m, K = 0) o valor `evaluateLink` é plano em Q; o piso da derivada (`MIN_LINK_DERIVATIVE_BAR_PER_LPS`) faz o Newton somar a mesma correção a todos os ramos em paralelo, então o desvio da vazão de partida (histórico) nunca é eliminado. Pausar zera esse histórico.
+  2. **1ª tentativa (commit `3b59b88`, substituída):** termo linear `MIN_LINK_DERIVATIVE_BAR_PER_LPS · Q` nos ramos ideais em paralelo. A revisão do agy mostrou que ele deslocava a pressão do colchão do tanque (≈2e-7 bar, menor que o termo) e fazia a saída de tanque aberto com 2 drenos ideais oscilar entre 0,85 e 31,15 m³/h por ramo (reproduzido), além de somar ≈1e-5 bar às pressões reportadas.
+  3. **Correção atual:** `markParallelIdealBranches` marca os ramos abertos, de cano 0 m e sem nenhum K, que dividem origem ou destino com outro ramo ideal; `equalizeIdealBranchGuesses` iguala a vazão de partida desses ramos à média do grupo no início de cada passe de `solveNetwork` (um ramo que reabre em `updateStatuses` volta com o chute padrão). Só muda o ponto de partida do Newton: não soma resistência nem desloca pressões.
+  4. **Testes:** (a) drenos adicionados rodando dão 8 × 4 (falha sem a igualação: 7,37); (b) tanque aberto com 2 drenos ideais fica em 16 | 16 em 6 ticks consecutivos (falha com o solver do `3b59b88`: 0,85); (c) altura relativa com 2 drenos acima e 2 abaixo adicionados rodando (0 | 0 | 16 | 16; passa também sem a igualação, fica como guarda). `npm test` 256/257: a falha é o teste "pressao manometrica abaixo da atmosfera..." (`fisica-e-dwsim.test.mjs:1228`), que lê `entrada cano valve cano saida.dwxmz`, arquivo que o usuário modificou (o `_backup` é idêntico ao do HEAD); falha igual sem esta mudança. Placar `validar:dwsim` no conjunto novo (142 itens): 87/142 com o solver de antes das correções e com este (a versão do termo linear dava 84).
+  5. **Cano ideal e altura relativa (não é bug):** com cano de 0 m, toda a vazão vai ao dreno mais baixo (0 | 0 | 0 | 32), a única resposta para ramos sem atrito; com 100 m fica 0 | 0 | 7,9 | 24,1.
+  6. **Pendente:** (a) a imagem "versão antiga" do usuário (6,81 | 11,01 | 14,18 com +1,5 / 0 / −1,5 / −3,5 m) não foi reproduzida em nenhuma versão testada (DwCalor bf1d272, 290ad28, 8067a5f, b5fd22e, 9f4912a) com parâmetros padrão; falta o fluxograma exportado da antiga; (b) a correção foi verificada no engine sem interface, não no app; (c) casos degenerados da mesma classe, já existentes: laço com trocador de K = 0 e recirculação ideal (vazão circulante arbitrária) e duas bombas `dpFixo` em paralelo; (d) `markParallelIdealBranches` roda só em `buildNetwork`, então ramos bloqueados depois por válvula fechada ou bomba parada a jusante contam como abertos (a igualação é inofensiva nesse caso).
+- Resolvido em 2026-12-01: restos da troca de unidades de pressão (bar/kPa). (1) Tooltips de pressão da fonte, do dreno, do fundo do tanque e da pré-carga (PT e EN) não afirmam mais uma referência fixa nem "negativo até −Patm" (errado em `kPa abs`): dizem "manométrica, salvo na unidade abs"; o hint do seletor de pressão traz a convenção (sem sufixo = manométrica, "abs" = absoluta). (2) Rótulos "Queda de pressão 1/2" do trocador ganharam a unidade (`pressureDiff`) e o ΔP do diagnóstico da válvula mostra o símbolo; a tradução do sufixo `(kPa)` foi conferida. (3) `Testes/validar-dwsim.mjs` exibe `[bar]` com "(man.)" no nome da grandeza; a chave interna `barg` (tolerância e formato) ficou. Nomes encurtados ("P fonte (man.)", "P dreno (man.)") para a tabela continuar com 138 colunas no máximo (140 com os nomes longos). (4) Comentários e mensagens "barg" dos testes e do `InputValidator` viraram "bar manométrica". `npm test` 256/257 (mesma falha do `.dwxmz` modificado); `validar:dwsim` 87/142.
+- Investigado em 2026-12-01 (sem mudança de código): "P-05 travada pelo controle de nível mas bombeando 27,8 L/s" não é inconsistência. `estaBloqueadaPorSetpoint` significa que o acionamento fica fixo em 100% enquanto o set point do tanque atua nas válvulas (`BombaLogica.getAcionamentoAlvo`; o painel diz "Bomba fixa em 100% durante o set point"); a bomba bombeia de propósito.
+- Investigado em 2026-12-01 (sem mudança de código): bomba acima do fim da curva. Fonte 1,5 bar → bomba (qMax 45 L/s, 5 bar) → dreno 0, cano 0 m: com o teto da fonte em 8,9 e 30 L/s o dreno monitor dá ΔP 4,81 e 2,78 bar e P do dreno 6,31 e 4,28 bar (físico, sem ΔP negativo); com o teto em 100 L/s a vazão passa do qMax (51,3 L/s) e a bomba entrega ΔP −1,50 bar (parábola estendida, `BombaLogica.getCurvaPressaoEstendidaBar`), com P de descarga 0. As bombas das plantas de teste (`teste planta.json`: P-01 8,9; P-02 e P-05 27,8 L/s) estão todas abaixo do qMax depois do dreno monitor. Segurar a bomba em qMax e ao mesmo tempo sem ΔP negativo não fecha: os ≈1,5 bar entre sucção e dreno precisam ser dissipados em algum lugar. Decisão do usuário (2026-12-01): manter a parábola estendida atual (como o EPANET); não haverá teto com dissipação nem aviso estilo DWSIM.
+- Resolvido em 2026-12-01: duas correções da revisão do agy. (1) **Igualação de ramos ideais no grafo em N** (`GlobalHydraulicSolver.equalizeIdealBranchGuesses`): com F1 (10 m³/h) → D1 e D2 e F2 → D2, o grupo por nó de destino (D2, de pressão fixa) desfazia a igualdade dos ramos de F1 (4,06 | 5,94 com F2 a 20 m³/h; 0 | 10 com F2 a 100, fechando um ramo válido). Agora só um nó livre (`nodeState.fixed === false`) agrupa ramos; num nó fixo cada ramo é independente. Testes novos: grafo em N (5 | 5 com F2 a 20 e 100; falha sem o filtro: 4,062) e segundo dreno adicionado à saída de um tanque aberto que já drena (16 | 16; falha sem a igualação: 22,95). `npm test` 258/259 (mesma falha do `.dwxmz`); `validar:dwsim` 87/142. Limites conhecidos: dois nós livres sobrepostos por ramos ideais ainda são igualados em sequência (from, depois to); a reabertura em `updateStatuses` não tem teste próprio. (2) **Hint do seletor de pressão**: o `title="${hint}"` do `UnitsController` não escapa HTML, então as aspas duplas de `"abs"` quebravam o atributo e a tradução do title; as aspas saíram do hint e dos tooltips de pressão (PT e EN). O cabeçalho do `validar-dwsim` também deixou de imprimir `barg`.
+- Pendente (2026-12-01, o usuário vai avaliar depois): ramos sem resistência que a igualação de chute não cobre. (a) Laço com trocador de K = 0 e recirculação ideal (0 m): o laço fica plano em Q e uma vazão circulante arbitrária fica presa (agy mediu 2,5 L/s com 8,9 L/s entrando e saindo; afeta a vazão vista pelo trocador). (b) Duas bombas `dpFixo` em paralelo: a divisão é indeterminada (agy mediu 16 | 16 com canos ideais contra 12,47 | 19,53 sem eles; não se sabe qual é o correto). Medidas do agy, não reproduzidas por mim. Próximo passo se o usuário quiser: reproduzir num teste e ver se há resposta física única; se não houver, registrar como limitação. Não mexer no solver sem acompanhamento.
+- Resolvido em 2026-12-02 (passo 9, decisão do usuário): **toggle "Tanque real" e vaso fechado passante por padrão**. Pendência dos tanques `TANK-1`/`TANK-1_copy` do 1º template (0 L/s × 16,67/9,53).
+  1. **Aba Avançado no painel geral (sem seleção):** estrutura trazida do commit `c55c138` da main (`renderPhysicalModelToggle`, delegação no `document` em `ToolbarController` com undo, chaves `toolbar.physicalModel*`). Só tem o toggle novo, porque os toggles de NPSHa e atuador do Breno não existem nesta branch. Flag global `usarTanqueReal` (padrão `false`) em `SimulationConfigStore`, engine (`setUsarTanqueReal`, `notifySimulationConfig`), contexto de simulação, evento `config_simulacao`, snapshot/undo, arquivo e coluna no export.
+  2. **Desligado (padrão, segue o DWSIM):** o vaso fechado é passante (`TanqueLogico.isPassante()`), como o `Tank` do DWSIM estacionário (P2 = P1).
+     - **Solver:** os bocais são nós livres, sem `boundaryKind` de tanque, para continuar qualificando o dreno monitor. Eles se ligam pelo ramo `tank-passthrough`, de valor nulo.
+     - **Tanque:** o volume fica congelado e o fluido de saída é a mistura da entrada.
+     - **Controle de nível:** suspenso (`isControleNivelAtuante`). Os atuadores voltam ao manual e o setpoint fica guardado.
+     - **Pré-carga e PSV:** não atuam. O painel do tanque mostra uma nota avisando isso.
+     - **Ligado:** volta o colchão de gás anterior. Os testes do colchão ligam o toggle e mantêm os valores esperados.
+  3. **Importador ("opção A"):**
+     - A pré-carga é a do vaso vazio que, por Boyle, dá a pressão da corrente do DWSIM: P_pré,abs = P_DWSIM,abs·V_gás/V_total.
+     - A pré-carga pode ser manométrica negativa; o mínimo na UI é −Patm.
+     - `considerarPerdasBocais: false`: o tanque do DWSIM não tem perdas nos bocais. Sem a chave, o restore de snapshot ligava as perdas, e só os bocais somavam ~0,021 bar a 6,6 L/s.
+  4. **Bug no caminho:** o ramo novo não tem área, e `initialFlowGuess` dava NaN, gerando matriz singular. Ele agora parte de EPSILON_FLOW.
+  5. **Placar:** 87/142 → 100/142.
+     - TANK-1: 16,635 L/s (DWSIM 16,667) e −0,526 bar manométrica.
+     - TANK-1_copy: 9,528 L/s (DWSIM 9,528).
+     - As plantas `_copy_copy` (fonte → bomba → tanque → válvula → dreno) passaram de ✅ para ❓. Antes o colchão desacoplava e a fonte enchia no teto (8,889). Agora a cadeia fica acoplada como no DWSIM, e a vazão sai da curva da bomba contra o dreno fixo (8,02 L/s). É a diferença de curva da PUMP-1 já anotada no passo 6c.
+  6. **Testes:** passante (P entrada = P saída, volume congelado, pré-carga sem efeito, toggle ligado volta o Boyle), PID suspenso, flag no evento e no snapshot, TANK-1 importado nos dois modos. `npm test` 265/266.
+     - A falha restante é antiga: o teste `pressao manometrica abaixo da atmosfera…` espera −0,6048 bar na VALVE-1, mas o template atual grava −0,0915 (o GAAP dá −0,0909). O valor esperado ficou velho depois que o `.dwxmz` foi editado.
+- Resolvido em 2026-12-02 (decisão do usuário, "norma mínima"): **ramos planos em laço ou paralelo** (pendência de 2026-12-01 acima). `GlobalHydraulicSolver.projectFlatBranchesToMinimumNorm` roda depois do Newton.
+  1. **Algoritmo:**
+     - Nos ramos de valor independente de Q (derivada central < 1e-9 bar por L/s), escolhe a solução de menor ΣQ² que mantém o saldo de cada nó. É o Laplaciano unitário por componente conexo (`minimumNormFlows`).
+     - Conjunto ativo: ramo de sentido único que sairia negativo fica em 0.
+     - Reverte o componente se algum ramo mudaria de valor.
+     - Os ramos internos de tanque ficam de fora.
+     - As pressões não mudam.
+  2. **Reproduzido antes:**
+     - Laço fonte → trocador (K = 0) → dreno, com recirculação ideal out1 → in1: prendia 9,76 L/s circulando (o trocador via 19,5 com 9,76 entrando). Agora a recirculação fica em 0 e o trocador vê 9,758.
+     - Duas bombas `dpFixo` em paralelo com histórico 10 | 22: davam 12 | 20 no 1º passo e só depois convergiam para 16 | 16 (a igualação de chute cobre só os canos). Agora dá 16 | 16 já no 1º passo.
+     - Com canos de 10 m, a divisão é inercial e determinada (10,4 | 21,6 no 1º passo), e a projeção não mexe.
+     - As medidas antigas do agy (2,5 L/s; 12,47 | 19,53) não foram reproduzidas exatamente. A 2ª é compatível com um instante do transiente inercial.
+  3. **Testes novos** (os 2 primeiros falham sem a chamada):
+     - laço do trocador;
+     - bombas em paralelo, com o caso determinado como guarda;
+     - tanque aberto com 2 drenos ideais em 2500 passos, sem oscilar (a 1ª tentativa, um termo linear, oscilava entre 0,85 e 31,15 m³/h).
+- Resolvido em 2026-12-02: correções das duas revisões do agy sobre as entradas acima (todos os achados foram conferidos no código antes de mudar).
+  1. **Tanque passante** (cada uma das 3 primeiras tem teste que falha sem a correção):
+     - `componentCanSupplyLiquidToPump` tratava o passante sem entrada como reservatório: a bomba cavitava contra a Pvap com Q = 0, em vez de acusar falta de líquido.
+     - Desligar o toggle (ou trocar o tipo para fechado) com a simulação pausada deixava a válvula presa ao controle de nível. Agora há `sincronizarModoPassante`. Além disso, `setSetpointAtivo` num vaso passante não captura mais as bombas.
+     - `HydraulicNetworkAnalyzer.isPressureBoundary` contava o vaso passante como fronteira. A malha bomba → vaso passante → bomba não era vista como flutuante, e o banner agora também escuta `config_simulacao`.
+     - A coluna do export não estava em `EXPORT_METADATA_COLUMNS`. Ela passa a se chamar "Tanque real" (Ligado/Desligado), com tradução EN.
+     - O ramo `tank-passthrough` ganhou `fluid` (para o aviso de Pvap).
+     - `isPassante(usarTanqueReal)` aceita a flag para não montar outro contexto nos laços quentes.
+     - O solver é zerado ao trocar de modo, mesmo rodando.
+     - Pré-carga mínima: a validação prende em −Patm (em psi, −14,696 voltava como −1,013253 bar e era recusada).
+     - `escapeHtml` no toggle.
+     - Teste com a linha duplicada e o teste de tanque aberto deixaram de ligar o toggle.
+  2. **Norma mínima:**
+     - (a) O conjunto ativo que prendia todos os violadores de uma vez falhava nos contraexemplos do agy. No anel A → B → C → A com saldos (+10, −9, −1), ele isolava C e mantinha a circulação. Com o atalho A → D → C, achava ΣQ² = 75 em vez de 68,75. Foi trocado por conjunto ativo primal: parte do Newton, prende só o ramo bloqueador e solta o de multiplicador negativo. Testes unitários com os dois anéis.
+     - (b) "Plano" passou a ser estrutural, e não pela derivada local. Uma válvula aberta com K ≈ 3,4 em Q = 0 dava derivada 6,7e-10 e entrava como plana. Uma bomba `dpFixo` parada não entrava (o lado reverso tem 1e3 bar por L/s).
+     - (c) A checagem de cavitação foi incluída na admissibilidade.
+     - (d) O ramo passante do vaso entrou no conjunto plano.
+     - O caso 32 | 0 com bomba parada agora dá 16 | 16 no 1º passo.
+  3. **Limite conhecido:** paralelos que são árvore no subgrafo plano, porque terminam em nós de pressão fixa distintos (ex.: tanque → 2 drenos), não passam pela projeção. Para canos, quem cobre é `equalizeIdealBranchGuesses`. Duas bombas `dpFixo` para dois drenos distintos ficam sem cobertura (não reproduzido).
+  4. **Sugestão do agy não aplicada:** selo "PA ativo" e bloco do PID no painel continuam aparecendo no vaso passante, com o controle suspenso. É decisão de UI do usuário.
+  5. `npm test` 271/272 (a mesma falha antiga do `.dwxmz`); placar 100/142.
+- Verificado em 2026-12-02 no app real (Edge headless via CDP, sem erros no console):
+  - com nada selecionado, o painel mostra as abas Geral e Avançado;
+  - o toggle vem desmarcado; ao clicar, `usarTanqueReal` passa a true, e o Ctrl+Z desfaz;
+  - no tanque fechado selecionado, a nota do passante aparece com o toggle desligado e some com ele ligado.
+- **Merge com a `main` (commits do Breno): pontos de atenção.**
+  1. **Risco silencioso:** `EventPayloads.simulationConfig`. Aqui o 2º argumento posicional é `usarTanqueReal`; na main, o 2º é `usarNpshaRealista` e o 3º é `usarAtuadorBancadaReal`. Resolver o conflito "pegando os dois lados" pode mandar a flag do NPSHa para o tanque. No merge, `usarTanqueReal` passa a ser o 4º argumento, tanto na definição quanto em `notifySimulationConfig`.
+  2. **Conflitos textuais esperados:**
+     - `SimulationConfigStore`;
+     - o mapa `physicalModelToggleHandlers` do `ToolbarController` (é só unir as entradas);
+     - `advancedContent` do `DefaultPropertiesPresenter` (unir os toggles);
+     - as chaves `toolbar.physicalModel*` do `LanguageManager` (aqui iguais às da main: manter uma cópia só);
+     - `UndoController`/`FlowchartPersistence` (config);
+     - `SimulationEngine` (setters).
+  3. **Conflito de lógica:** `GlobalHydraulicSolver` e `TanqueLogico`. O commit "Claudio" da main mexe em +312 e +29 linhas (passo fixo, separação de coluna, ciclo de conjunto ativo), na mesma região do passante e da projeção de norma mínima. Depois do merge, rodar `npm test` e `npm run validar:dwsim` e comparar com 271/272 e 100/142.
+- Resolvido em 2026-12-02: correções da 2ª revisão do agy sobre o conjunto ativo primal.
+  1. **Ótimo não atingido:** o conjunto ativo começava com todos os ramos em zero presos. Isso partia o subgrafo, e os ramos presos entre componentes nunca eram soltos.
+     - Paralelo S→T (10) e S→X→T (0): dava (10, 0, 0) em vez de (20/3, 10/3, 10/3).
+     - K2,2: dava (10, 10, 0, 0) em vez de (5, 5, 5, 5).
+     - **Correção:** o conjunto ativo começa vazio. Para ramos presos entre componentes, `findNegativeCrossComponentCycle` (Bellman-Ford no grafo dos componentes) solta os ramos de um ciclo negativo.
+  2. **Bomba parada com ruído negativo:** −2e-9 L/s no lado reverso, de 1e3 bar por L/s, recusava a projeção. Agora o valor do ramo na vazão projetada é comparado com a queda de pressão resolvida nos nós, com folga de 1e-8 L/s nas bombas. Duas bombas com ΔP diferentes (5e-4 bar) continuam recusando.
+  3. **Saldo e partida:** o saldo é calculado com a vazão de partida já zerada no ruído, então a partida é exatamente factível.
+  4. **Bloqueador:** só conta quando o alvo é < −1e-12.
+  5. **Testes:** os contraexemplos e um teste aleatório (300 grafos) contra força bruta.
+     - A força bruta enumera as faces e toma a melhor solução de norma mínima factível.
+     - Fora da suíte, 20 mil grafos bateram com e sem o Bellman-Ford. O ramo do BF não foi alcançado com a partida vazia e fica como salvaguarda, sem teste dedicado. Se falhar, o limite de iterações devolve null e mantém o Newton.
+  6. `npm test` 273/274 (a falha antiga); placar 100/142.
+- Resolvido em 2026-12-02 (passo 9h, escolha do usuário: "glicol 30% + óleo ISO VG 32"): **presets de óleo e glicol com fonte verificável para todas as propriedades** (`Fluido.js`, `FluidPresets.js`).
+  1. **Óleo ("Óleo ISO VG 32", id `oleo_leve`):** Shell Tellus S2 MX 32, ficha técnica v4.1 (2016), lida no PDF: ρ15 = 0,854 kg/L e ν = 340 / 32 / 5,4 cSt a 0 / 40 / 100 °C.
+     - **ν(T):** equação de Walther (ASTM D341) com a inclinação de 40 e 100 °C. Prevê 336 cSt a 0 °C (−1,2% da ficha).
+     - **ρ(T) e cp(T):** Cragoe, NBS Misc. Publ. 97 (1929), Tabela 20 métrica, lida no PDF do NIST. O d15 sai por ponto fixo, para a ida e volta de temperatura ser exata.
+     - **Pv:** a ficha não informa; fica no piso de 1e-4 bar, constante. Óleo com Pv informada pelo usuário segue Clausius.
+  2. **Glicol ("Etilenoglicol 30%", id `glicol_30`):** MEGlobal, Ethylene Glycol Product Guide (2013), lido no PDF.
+     - **μ e ρ:** tabelas das Figs. 7 e 17 em x = 30.
+     - **cp:** linear da Fig. 8.
+     - **Pv:** Raoult sobre a água (IF97). Conferido na própria fonte: a razão das Antoine de 50% e 0% é 0,776 contra x_água = 0,775. A ebulição prevista a 1 atm é 103,4 °C, contra ~103 °C na Fig. 3.
+  3. **Valores a 25 °C:**
+     - óleo: 847,07 kg/m³; 55,42 mPa·s; 1915,8 J/(kg·K);
+     - glicol: 1036,79 kg/m³; 1,845 mPa·s; 3817,4 J/(kg·K); 0,02819 bar.
+     - Os antigos eram 860 / 35 mPa·s / 2000 e 1045 / 3,5 mPa·s / 3800 / 0,02, sem fonte. A μ antiga do glicol estava ~1,9 vez acima.
+  4. **cp linear com entalpia analítica:** óleo e glicol. Fluido personalizado segue com cp constante.
+  5. **Compatibilidade:** ids mantidos e nomes novos com i18n PT/EN e export. Arquivos com "Óleo leve" ou "Glicol 30%" guardam os valores antigos; só os modelos de T mudam.
+  6. **Testes:**
+     - teste novo contra as três fontes;
+     - teste do cp do óleo atualizado: agora é linear;
+     - testes de mistura usando `FLUID_PRESETS.oleo_leve.nome`;
+     - a Engineering ToolBox (ASHRAE) dá ρ 0,7% acima da MEGlobal a 25 °C para 30% em massa; ficou a MEGlobal, que é a fonte primária lida.
+- Resolvido em 2026-12-02 (decisões do usuário):
+  - (1) Arquivos sem a chave `usarTanqueReal` abrem com o padrão atual, passante. É o comportamento que já existia, sem mudança.
+  - (2) No vaso passante, a linha e o selo de SP do canvas e o grupo do controle de nível do painel ficam escondidos e voltam quando o controle atua (`isControleNivelAtuante`). Verificado no app real: real → visível, passante → escondido, de volta → visível.
+  - (3) O teste `pressao manometrica abaixo da atmosfera…` passou a usar a VALVE-1_copy, que no template atual faz o papel que a VALVE-1 fazia: fonte a −0,513 e saída a −0,6525 bar manométrica no DWSIM, −0,6516 no GAAP.
+  - `npm test` 275/275; placar 100/142.
+- Resolvido em 2026-12-02: revisão do agy sobre o 9h e o selo (achados conferidos no código antes de mudar).
+  1. **Bug de reancoragem** (`updateFluidoProperties`): as referências eram reescritas uma a uma. Editar só a ρ do óleo a 80 °C misturava a ρ nova com a Tref antiga no Walther (ν = μ/ρ), e a μ se deslocava. O mesmo acontecia na própria cadeia de reancoragem, porque a ρ reancorada era usada pela μ. Agora todos os valores reancorados saem do estado anterior, e só depois as referências são gravadas. Teste novo, que falha sem a correção.
+  2. **Pré-carga:** a folga de arredondamento da unidade (−14,696 psi) só se aplica até 1e-3 bar abaixo de −Patm. Antes, o `Math.max` engolia qualquer valor inválido sem avisar.
+  3. **Kp/Ki/Kd:** a sintonia do PID (aba Avançado do tanque e `TankSaturationAlertPresenter`) também some no vaso passante (`isControleNivelAtuante`).
+  4. **Arquivo salvo antes do 9h** com id `oleo_leve`/`glicol_30` e fluido antigo ("Óleo leve", 860…): o seletor da fonte mostra "Personalizado", em vez do preset novo com números antigos, e escolher o preset aplica os valores novos.
+  5. **Pv do óleo:** volta ao Clausius da família sempre. Manter constante no piso travava a Pv de um óleo personalizado depois de uma reancoragem a frio.
+  6. **Guardas numéricas** para extrapolação extrema via API: T absoluta mínima no glicol, piso na densidade relativa, Walther finito, `Number(T)` no cp. Tabela do glicol em 1/T pré-calculada.
+  7. **Não alterado** (preexistente ou opinião):
+     - misturas usam o estado de referência do preset da família (o salto agora é maior porque os presets mudaram);
+     - a coluna "Preset do fluido" do export em PT sai com o id;
+     - a Pv do óleo aparece "0.000" em bar com 3 casas;
+     - bomba volta a "mantida" só no tick seguinte ao sair do passante com a simulação pausada.
+  8. `npm test` 276/276; placar 100/142.
+- **Merge com a `main`: mapa ATUALIZADO em 2026-12-02** (substitui a lista anterior). Base comum: `3b59b88`.
+  1. **Risco silencioso (resolver à mão):** `EventPayloads.simulationConfig`. Na main, os argumentos posicionais são (alturaRelativa, npshaRealista, atuadorBancadaReal); aqui são (alturaRelativa, tanqueReal). No merge, `usarTanqueReal` passa a ser o 4º argumento, tanto na definição quanto em `notifySimulationConfig`.
+  2. **Arquivos alterados nos dois lados (30)**, obtidos com `comm -12` de `git diff --name-only base main` × `git diff --name-only base` (inclui o trabalho não commitado):
+     - **docs:** `BACKEND_PHYSICS_AND_ARCHITECTURE.md`, `Equacoes_e_Fisica_GAAP.md`.
+     - **application:** `HydraulicNetworkContext`, `SimulationEngine`, `SimulationTickPipeline`, `EventPayloads`, `SimulationConfigStore`.
+     - **domain:** `Fluido` (9h × ajustes do Breno), `TanqueLogico`, `SimulationContext`, `GlobalHydraulicSolver` (passante e norma mínima × passo fixo, separação de coluna e ciclo de conjunto ativo do Breno; é o conflito de lógica mais delicado).
+     - **presentation:** `NetworkDiagnosticsController`, `ToolbarController` (unir o mapa de toggles), `UndoController`, `SimulationDataExporter`, `FlowchartPersistence`, `LanguageManager` (manter uma cópia só das chaves `toolbar.physicalModel*`), `DwsimImporter` (pré-carga e perdas de bocal do tanque), `BoundaryComponentPropertiesPresenter`, `HeatExchangerComponentPropertiesPresenter`, `TankComponentPropertiesPresenter`, `ValveComponentPropertiesPresenter`, `DefaultPropertiesPresenter` (unir os toggles em `advancedContent`), `InputValidator`.
+     - **Testes:** `cenarios-aplicacao`, `fisica-e-dwsim`, `importador-dwsim`, `topologia-e-solver`, `validar-calculos`, `validar-dwsim`.
+  3. **Testes da main que precisam de ajuste depois do merge:**
+     - `viscosidade da agua: erro <= 0,5% contra a IAPWS…` (`fisica-e-dwsim`): o final confere o óleo pelo Arrhenius antigo (0,035 Pa·s, 3645,4 K). Com o 9h, o óleo segue Walther; trocar pela conferência da ficha (32 cSt a 40 °C, 5,4 a 100 °C) ou remover esse trecho.
+     - Testes de vaso fechado com colchão de gás que existem nos dois lados: manter o `setUsarTanqueReal(true)` desta branch.
+     - Os testes novos do Breno (`separacao-coluna`, `passo-fixo`, `interface-e-persistencia`) usam tanque aberto, que o passante não afeta (conferido por grep).
+  4. **Depois do merge:** rodar `npm test` (aqui 276/276) e `npm run validar:dwsim`. O `validar-dwsim.mjs` mudou na main, então o total 100/142 deixa de ser comparável; conferir especificamente as linhas TANK-1 e TANK-1_copy (16,63 e 9,53 L/s; −0,526 e −0,518 bar manométrica).
+- Resolvido em 2026-12-03: **merge da `main` (commits do Breno) na `feat/dreno-monitor`** (`git merge -X ignore-cr-at-eol origin/main`; sem commit, para o usuário revisar). 18 conflitos de texto, resolvidos assim:
+  1. **Toggles dos dois lados mantidos:** NPSHa realista, Atuador de bancada real e Tanque real em `SimulationConfigStore`, `SimulationContext`, `HydraulicNetworkContext`, `SimulationEngine`, `UndoController`, `FlowchartPersistence`, `ToolbarController`, `DefaultPropertiesPresenter` (com o `escapeHtml` da branch) e `LanguageManager` (PT/EN). `EventPayloads.simulationConfig` e `notifySimulationConfig` ficaram com a ordem (alturaRelativa, npshaRealista, atuadorBancadaReal, tanqueReal).
+  2. **Importador com opção de tanque (decisão do usuário: toggle entre os dois):** `translateDwsimToWorkspace(parsed, { modeloTanque })` com `DWSIM_TANK_MODEL.ATMOSFERICO` (padrão; o modelo da main, DWSIM dinâmico) ou `PASSANTE` (vaso fechado, `coeficienteSaida` 0,82 e pré-carga de Boyle pela pressão da corrente; DWSIM estacionário). A geometria (bocal de saída no fundo, altura padrão de 2 m) é a da main nos dois modos; o teste do TANK-1 passante continua batendo. Na UI, a caixa "Tanque passante" ao lado de "Importar DWSIM" (`DwsimImportController`) vale só para a próxima importação: a escolha não entra na configuração da simulação, porque o `tipoTanque` já fica no snapshot de cada tanque.
+  3. **Demais:** `GlobalHydraulicSolver` (constantes de cavidade e de norma mínima juntas; a lógica veio do auto-merge), `Fluido` (Walther da branch sobre a água IAPWS da main), `TankComponentPropertiesPresenter` (pré-carga mínima da branch com o `unitCategory` 'pressure' da main), `ValveComponentPropertiesPresenter` (imports dos dois lados), `validar-dwsim.mjs` (placar da main com o rótulo "bar manométrica"), testes de `topologia-e-solver` e `fisica-e-dwsim` (blocos dos dois lados).
+  4. **Testes ajustados:** o final do teste IAPWS da main (óleo por Arrhenius) saiu, porque o teste dos presets ISO VG 32 já confere o óleo; o snapshot esperado em `cenarios-aplicacao` ganhou `usarTanqueReal: false`; o teste do TANK-1 passa `modeloTanque: PASSANTE`; teste novo do toggle em `importador-dwsim`.
+  5. **Resultado:** `npm test` 345/345 (main pura: 323/323). `validar:dwsim`: resultados 34/71, entradas 55/55, consistência de dt 142/142 (main pura: 19/40, com menos plantas, então não é comparável). O TANK-1 no validador (padrão atmosférico) segue em 0 L/s, como na main pura. Rodando o validador com `modeloTanque: PASSANTE` (cópia temporária), TANK-1 = 16,67 L/s / −0,526 bar e TANK-1_copy = 9,53 L/s / −0,518 bar (manométrica) batem com o DWSIM, e o placar vai a 66/71.
+  6. **Pendências:** `docs/Equacoes_e_Fisica_GAAP.md` ficou com fim de linha misto (a main converteu para CRLF). Revisão do agy: `setUsarTanqueReal` com a simulação pausada não chama `sincronizarMetricasFisicas` e `sincronizarModoPassante` não zera `vazaoAlivioLps`, então o painel mostra a pressão do fundo do modelo anterior. É anterior ao merge (`sincronizarMetricasFisicas` já existia na base `3b59b88`) e ainda não foi corrigido.
+- Resolvido em 2026-12-03 (depois do merge, decisão do usuário): **passante como padrão do importador e pendências do merge**.
+  1. `translateDwsimToWorkspace` usa `DWSIM_TANK_MODEL.PASSANTE` por padrão e a caixa "Tanque passante" já vem marcada; sem a caixa no DOM, vale o padrão do importador. Com passante e PID ativo, o importador avisa que o controle de nível só atua com "Tanque real" ligado ou com a importação atmosférica. Os testes da main que dependem do modo dinâmico fixam `ATMOSFERICO` ("tanque importado é atmosférico…" e os de PID, via `plantaTanque`). `validar:dwsim` no padrão: resultados 66/71 (TANK-1 16,67 L/s / −0,526 bar; TANK-1_copy 9,53 L/s / −0,518 bar manométrica).
+  2. Achado do agy: `setUsarTanqueReal` com a simulação pausada agora chama `sincronizarMetricasFisicas` nos tanques, e `sincronizarModoPassante` zera `vazaoAlivioLps` e `vazaoTransbordoLps`. Teste novo em `fisica-e-dwsim`: o fundo vai a 5,13 bar com o colchão e volta a 0 no passante (antes ficava 0 e 5,13).
+  3. `docs/Equacoes_e_Fisica_GAAP.md`: o "fim de linha misto" vinha de LaTeX corrompido na main: `\text` tinha virado TAB + "ext" (10 vezes), `\right` virado CR + "ight" e `\varepsilon` virado VT + "arepsilon". Os comandos foram restaurados e o arquivo voltou a LF (`git ls-files --eol`: `i/lf`). O mesmo defeito estava em `docs/BACKEND_PHYSICS_AND_ARCHITECTURE.md` (5 `\text` na linha da separação de coluna) e foi corrigido igual. Varredura dos .md mexidos pela main (caracteres de controle, TAB e linhas com número ímpar de cifrões, que denunciariam um `\n` virado quebra de linha): nada mais. A ferramenta que gravou esses textos provavelmente usa string sem escape cru (Python sem prefixo r); vale avisar o Breno.
+  4. `npm test` 346/346; revisão do agy: sem problemas. As correções 1 e 2 ficaram fora do stage (o merge staged é o já testado); a 3 entrou no stage do merge.

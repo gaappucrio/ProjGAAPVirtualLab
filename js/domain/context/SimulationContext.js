@@ -14,6 +14,7 @@ export function createSimulationContext(overrides = {}) {
         fluidoOperante: null,
         usarAlturaRelativa: false,
         usarAtuadorBancadaReal: false,
+        usarTanqueReal: false,
         elapsedTime: 0,
         queries,
         ...overrides,

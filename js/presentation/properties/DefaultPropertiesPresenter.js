@@ -2,12 +2,14 @@ import { getPresentationEngine } from '../context/PresentationEngineContext.js';
 import { localizeElement, t } from '../i18n/LanguageManager.js';
 import { TOOLTIPS } from './PropertyTooltips.js';
 import { bindUnitControls, renderUnitControls } from './PropertyUnitsPresenter.js';
-import { bindCustomSelect, renderCustomSelectHtml } from './PropertyPresenterShared.js';
+import { bindCustomSelect, escapeHtml, renderCustomSelectHtml } from './PropertyPresenterShared.js';
 import { bindPropertyTabs, renderPropertyTabs } from './PropertyTabs.js';
 
 // Toggle de modelo físico. A mudança é tratada pelo ToolbarController (delegação no document, com
 // undo); o painel é re-renderizado no evento de configuração, então o estado vem sempre do engine.
-function renderPhysicalModelToggle({ id, checked, label, title }) {
+function renderPhysicalModelToggle({ id, checked, label: rawLabel, title: rawTitle }) {
+    const label = escapeHtml(rawLabel);
+    const title = escapeHtml(rawTitle);
     return `
         <div class="prop-group">
             <label for="${id}" title="${title}" style="display:flex; align-items:center; justify-content:flex-start; gap:8px; cursor:pointer; user-select:none;">
@@ -57,6 +59,12 @@ export function renderDefaultProperties({
             checked: engine.usarAtuadorBancadaReal === true,
             label: t('toolbar.benchActuator'),
             title: t('toolbar.benchActuatorTitle')
+        })}
+        ${renderPhysicalModelToggle({
+            id: 'toggle-tanque-real',
+            checked: engine.usarTanqueReal === true,
+            label: t('toolbar.realTank'),
+            title: t('toolbar.realTankTitle')
         })}
     `;
 

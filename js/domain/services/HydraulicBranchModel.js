@@ -70,7 +70,8 @@ export class HydraulicBranchModel {
     componentCanSupplyLiquidToPump(component) {
         if (!component) return false;
         if (component instanceof FonteLogica) return component.vazaoMaxima > EPSILON_FLOW;
-        if (component instanceof TanqueLogico) {
+        // Vaso passante: sem inventário próprio, supre a bomba só se algo passa por ele (caso genérico).
+        if (component instanceof TanqueLogico && !component.isPassante?.(this.context.usarTanqueReal)) {
             return component.temLiquidoDisponivelSaida?.(this.context.usarAlturaRelativa) ?? component.volumeAtual > EPSILON_FLOW;
         }
         return (component.estadoHidraulico?.saidaVazaoLps || 0) > EPSILON_FLOW

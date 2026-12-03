@@ -438,7 +438,7 @@ test('mistura de fluidos pondera densidade e viscosidade por contribuicao', () =
     approx(mistura.densidade, densidadeEsperada, 1e-9, 'densidade da mistura');
     approx(mistura.viscosidadeDinamicaPaS, viscosidadeEsperada, 1e-12, 'viscosidade logaritmica da mistura');
     approx(mistura.composicao['Água'], 2 / 3, 1e-12, 'fracao de agua na mistura');
-    approx(mistura.composicao['Óleo leve'], 1 / 3, 1e-12, 'fracao de oleo leve na mistura');
+    approx(mistura.composicao[FLUID_PRESETS.oleo_leve.nome], 1 / 3, 1e-12, 'fracao de oleo na mistura');
 });
 
 test('mistura de fluidos conserva energia sensivel ao calcular temperatura', () => {
@@ -856,10 +856,10 @@ test('diagnostico da valvula usa a pressao ABSOLUTA de entrada na razao dP/P1 (I
 
     // Linha de baixa pressao: 0,1 bar de queda sobre 1,11 bar absolutos (antes: 0,1/0,1 = 100%).
     const baixa = diagnosticar(0.1, 0);
-    approx(baixa.fracaoQuedaPressao, 0.1 / (0.1 + patm), 1e-12, 'Fracao com entrada a 0,1 barg');
+    approx(baixa.fracaoQuedaPressao, 0.1 / (0.1 + patm), 1e-12, 'Fracao com entrada a 0,1 bar manométrica');
     assert.equal(baixa.status, 'attention');
 
-    // Vacuo: entrada a -0,5 barg (0,513 bar abs); antes a entrada era cortada em 0.
+    // Vacuo: entrada a -0,5 bar manométrica (0,513 bar abs); antes a entrada era cortada em 0.
     const vacuo = diagnosticar(-0.5, -0.8);
     approx(vacuo.fracaoQuedaPressao, 0.3 / (patm - 0.5), 1e-12, 'Fracao com entrada em vacuo');
     approx(vacuo.quedaPressaoAlvoBar, Math.max(0.03, (patm - 0.5) * 0.18), 1e-12, 'Queda alvo sobre a pressao absoluta');
@@ -1981,8 +1981,8 @@ test('importador DWSIM traduz aquecedores e resfriadores (Heater, Cooler, AirCoo
     // 1. Validar FeedStr (Source) com temperatura do fluido propagada
     const sourceComp = workspace.components.find(c => c.snapshot?.type === 'source');
     assert.ok(sourceComp, 'FeedStr vira source');
-    // O DWSIM grava a pressão da corrente em Pa absolutos: 300 kPa abs = 3 − 1,01325 barg.
-    approx(sourceComp.snapshot.properties.pressaoFonteBar, 3.0 - 1.01325, 1e-5, 'Pressão 300 kPa abs em barg');
+    // O DWSIM grava a pressão da corrente em Pa absolutos: 300 kPa abs = 3 − 1,01325 bar manométrica.
+    approx(sourceComp.snapshot.properties.pressaoFonteBar, 3.0 - 1.01325, 1e-5, 'Pressão 300 kPa abs em bar manométrica');
     assert.equal(sourceComp.snapshot.properties.vazaoMaxima, 5.0, 'Vazão 5 L/s');
     assert.equal(sourceComp.snapshot.properties.fluidoEntrada.temperatura, 60, '333.15 K vira 60 °C no fluido da fonte');
 
@@ -2219,7 +2219,7 @@ test('refinamentos fisicos: curvas da bomba em rotacao parcial, preservacao de r
                     const tag = selector.replace(':scope > ', '').trim();
                     const map = {
                         Temperature: '313.15', // 40 C
-                        GaugePressure: '250000', // 2.5 barg
+                        GaugePressure: '250000', // 2.5 bar manométrica
                         Flow: '0.010', // 10 L/s
                         Density: '860',
                         Viscosity: '0.035',

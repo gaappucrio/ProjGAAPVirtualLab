@@ -1130,7 +1130,7 @@ test('importacao de planta teste: teste planta.json (6 ilhas / cenarios integrad
         }
     });
 
-    // Ilha 1: fonte limitada a 8,89 L/s (0,5 barg) alimentando uma bomba de 45 L/s, dreno em 0.
+    // Ilha 1: fonte limitada a 8,89 L/s (0,5 bar manométrica) alimentando uma bomba de 45 L/s, dreno em 0.
     // O teto da fonte está ativo e não há tanque: o dreno vira monitor (como o DWSIM). A fonte mantém a
     // pressão, a bomba entrega a carga da curva em 8,89 L/s e a pressão do dreno é resultado.
     const p1 = byTag('P-01');
@@ -1157,7 +1157,7 @@ test('importacao de planta teste: teste planta.json (6 ilhas / cenarios integrad
     approx(t1c.vazaoTransbordoLps, t1c.lastQin - t1c.lastQout, 1e-6, 'Massa conservada com transbordo');
     approx(v1.fluxoReal, t1c.lastQout, 1e-9, 'V-01 escoa a saida do tanque');
 
-    // Ilhas 4 e 6: bombas alimentadas por fonte limitada (0,5 barg, 27,8 L/s) empurrando para tanque
+    // Ilhas 4 e 6: bombas alimentadas por fonte limitada (0,5 bar manométrica, 27,8 L/s) empurrando para tanque
     // aberto. Com o teto ativo, a entrada do tanque aberto vira monitor como o dreno: a fonte mantém a
     // pressão, a bomba entrega a carga da curva no teto e a pressão que chega ao tanque é resultado
     // (o excesso sobre a coluna de líquido se dissipa no jato de entrada). Antes a sucção ia à pressão
@@ -2053,7 +2053,7 @@ test('painel do tanque: tipo, pré-carga e PSV ficam na aba Avançado; PSV e al�
         global.document = prevDoc;
     }
 });
-
+
 test('planta padrão fonte→tanque aberto→dreno com cano de 0 m fecha o balanço sem transbordar', () => {
     const engine = createEngine();
     const fonte = new FonteLogica('F-p', 'F-p', 0, 0);
@@ -2279,7 +2279,7 @@ test('modelo físico: toggles de NPSHa e atuador vão ao arquivo e ao snapshot d
 
     assert.deepEqual(
         { ...createWorkspaceSnapshot(engine).config },
-        { usarAlturaRelativa: false, usarNpshaRealista: true, usarAtuadorBancadaReal: true },
+        { usarAlturaRelativa: false, usarNpshaRealista: true, usarAtuadorBancadaReal: true, usarTanqueReal: false },
         'snapshot do undo guarda os toggles'
     );
 

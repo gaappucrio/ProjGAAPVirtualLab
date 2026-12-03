@@ -6,7 +6,7 @@
 // Liga o botão #btn-import-dwsim ao input de arquivo #input-import-dwsim,
 // chama o importDwsimDocument e exibe feedback (alerta) ao usuário.
 
-import { importDwsimDocument } from '../import/DwsimImporter.js';
+import { DWSIM_TANK_MODEL, importDwsimDocument } from '../import/DwsimImporter.js';
 import { getLanguage, subscribeLanguageChanges, t } from '../i18n/LanguageManager.js';
 
 // Máximo de linhas de cada lista (avisos, padrões) no alerta; a lista completa vai para o console.
@@ -61,10 +61,16 @@ export function setupDwsimImportController({ engine, undoManager } = {}) {
     const btnImport = document.getElementById('btn-import-dwsim');
     const importInput = document.getElementById('input-import-dwsim');
     const importText = btnImport?.querySelector('span');
+    // Escolha de tradução do tanque, lida só na hora de importar (depois, o tipo fica no snapshot do tanque).
+    const passanteToggle = document.getElementById('toggle-import-dwsim-passante');
+    const passanteLabel = document.getElementById('label-import-dwsim-passante');
+    const passanteText = passanteLabel?.querySelector('span');
 
     const updateLabels = () => {
         if (importText) importText.textContent = t('toolbar.importDwsim');
         if (btnImport) btnImport.title = t('toolbar.importDwsimTitle');
+        if (passanteText) passanteText.textContent = t('toolbar.importDwsimPassThrough');
+        if (passanteLabel) passanteLabel.title = t('toolbar.importDwsimPassThroughTitle');
     };
 
     btnImport?.addEventListener('click', () => {
@@ -76,7 +82,11 @@ export function setupDwsimImportController({ engine, undoManager } = {}) {
         if (!file) return;
 
         try {
-            const result = await importDwsimDocument(engine, file, { undoManager });
+            // Sem a caixa no DOM, vale o padrão do importador (passante).
+            const modeloTanque = passanteToggle
+                ? (passanteToggle.checked ? DWSIM_TANK_MODEL.PASSANTE : DWSIM_TANK_MODEL.ATMOSFERICO)
+                : undefined;
+            const result = await importDwsimDocument(engine, file, { undoManager, modeloTanque });
 
             if (!result.restored || result.workspace.components.length === 0) {
                 alertUser(t('toolbar.importDwsimEmpty'));

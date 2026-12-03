@@ -122,6 +122,14 @@ export class SistemaSimulacao extends Observable {
         this.configStore.usarAtuadorBancadaReal = value === true;
     }
 
+    get usarTanqueReal() {
+        return this.configStore.usarTanqueReal === true;
+    }
+
+    set usarTanqueReal(value) {
+        this.configStore.usarTanqueReal = value === true;
+    }
+
     get componentes() {
         return this.topology.components;
     }
@@ -169,6 +177,7 @@ export class SistemaSimulacao extends Observable {
             fluidoOperante: this.fluidoOperante,
             usarAlturaRelativa: this.usarAlturaRelativa,
             usarAtuadorBancadaReal: this.usarAtuadorBancadaReal,
+            usarTanqueReal: this.usarTanqueReal,
             elapsedTime: this.elapsedTime,
             queries: {
                 isBombaBloqueadaPorSetpoint: (bomba) => this.isBombaBloqueadaPorSetpoint(bomba),
@@ -334,8 +343,26 @@ export class SistemaSimulacao extends Observable {
         this.notify(EngineEventPayloads.simulationConfig(
             this.usarAlturaRelativa,
             this.usarNpshaRealista,
-            this.usarAtuadorBancadaReal
+            this.usarAtuadorBancadaReal,
+            this.usarTanqueReal
         ));
+    }
+
+    // Troca o modelo do vaso fechado (passante do DWSIM × colchão de gás). As pressões e vazões do
+    // passo anterior pertencem ao outro modelo, então o estado hidráulico recomeça, como na altura relativa.
+    setUsarTanqueReal(ativo) {
+        this.usarTanqueReal = ativo === true;
+        this.clearConnectionDynamics();
+        this.steadyStateMonitor.reset();
+        this.globalHydraulicSolver.reset();
+        if (!this.isRunning) this.resetHydraulicState();
+        this.componentes.forEach((component) => {
+            if (typeof component.sincronizarModoPassante !== 'function') return;
+            component.sincronizarModoPassante();
+            // Pausada, nenhum tick recalcula o tanque: o painel mostraria a pressão do modelo anterior.
+            if (!this.isRunning) component.sincronizarMetricasFisicas?.();
+        });
+        this.notifySimulationConfig();
     }
 
     // Só o solver lê a flag; não há estado dinâmico a reiniciar.

@@ -205,6 +205,7 @@ function loadWorkspaceIntoEngine(engine, workspace) {
     engine.setUsarAlturaRelativa?.(workspace.config?.usarAlturaRelativa === true);
     engine.setUsarNpshaRealista?.(workspace.config?.usarNpshaRealista === true);
     engine.setUsarAtuadorBancadaReal?.(workspace.config?.usarAtuadorBancadaReal === true);
+    engine.setUsarTanqueReal?.(workspace.config?.usarTanqueReal === true);
 
     const componentsById = new Map();
 
