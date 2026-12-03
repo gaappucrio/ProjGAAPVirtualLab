@@ -25,16 +25,16 @@ function approx(actual, expected, tolerance, label) {
     );
 }
 
-async function importarTemplate(arquivo) {
+async function importarTemplate(arquivo, opcoes) {
     const buffer = fs.readFileSync(arquivo);
     const xml = await readDwsimFile({
         arrayBuffer: async () => buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength)
     });
-    return translateDwsimToWorkspace(parseDwsimXml(xml));
+    return translateDwsimToWorkspace(parseDwsimXml(xml), opcoes);
 }
 
-function importarXml(xml) {
-    return translateDwsimToWorkspace(parseDwsimXml(xml));
+function importarXml(xml, opcoes) {
+    return translateDwsimToWorkspace(parseDwsimXml(xml), opcoes);
 }
 
 function componentePorTag(workspace, tag) {
@@ -112,8 +112,9 @@ test('bug 1: bomba importada chega comandada a 100%, como no fluxograma do DWSIM
 
 test('tanque importado é atmosférico, sem perdas de bocal e com saída no fundo, como o Tank.vb dinâmico do DWSIM', async () => {
     // Tank.vb: P_saída = 101325 + ρ·9,8·nível. Antes o tanque vinha fechado (pré-carga de 0,5 barg) e
-    // bloqueava a vazão (TANK-1: 0 L/s contra 16,7 L/s no DWSIM).
-    const { workspace } = await importarTemplate(TEMPLATE_BOMBA_TANQUE);
+    // bloqueava a vazão (TANK-1: 0 L/s contra 16,7 L/s no DWSIM). O padrão agora é o passante; o
+    // atmosférico é a opção do importador.
+    const { workspace } = await importarTemplate(TEMPLATE_BOMBA_TANQUE, { modeloTanque: DWSIM_TANK_MODEL.ATMOSFERICO });
     const tanque = componentePorTag(workspace, 'TANK-1');
     assert.equal(tanque.tipoTanque, 'atmosferico');
     assert.equal(tanque.considerarPerdasBocais, false, 'o DWSIM não tem perda de bocal');
@@ -121,7 +122,7 @@ test('tanque importado é atmosférico, sem perdas de bocal e com saída no fund
     assert.equal('coeficienteSaida' in tanque, false, 'o coeficiente de saída fica no padrão do componente');
 });
 
-test('toggle do importador: tanque passante entra como vaso fechado com a pré-carga da corrente; o padrão segue atmosférico', async () => {
+test('toggle do importador: o padrão é o passante (vaso fechado com a pré-carga da corrente); atmosférico é a opção', async () => {
     const buffer = fs.readFileSync(TEMPLATE_BOMBA_TANQUE);
     const xml = await readDwsimFile({
         arrayBuffer: async () => buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength)
@@ -130,7 +131,8 @@ test('toggle do importador: tanque passante entra como vaso fechado com a pré-c
     const padrao = componentePorTag(translateDwsimToWorkspace(parsed).workspace, 'TANK-1');
     const atmosferico = componentePorTag(translateDwsimToWorkspace(parsed, { modeloTanque: DWSIM_TANK_MODEL.ATMOSFERICO }).workspace, 'TANK-1');
     const passante = componentePorTag(translateDwsimToWorkspace(parsed, { modeloTanque: DWSIM_TANK_MODEL.PASSANTE }).workspace, 'TANK-1');
-    assert.deepEqual(padrao, atmosferico, 'sem a opção, o importador usa o atmosférico');
+    assert.deepEqual(padrao, passante, 'sem a opção, o importador usa o passante');
+    assert.equal(atmosferico.tipoTanque, 'atmosferico');
     assert.equal(passante.tipoTanque, 'fechado');
     assert.equal(passante.coeficienteSaida, 0.82);
     assert.ok(Number.isFinite(passante.pressaoPreCargaBar), 'a pré-carga vem da pressão da corrente do DWSIM');
@@ -149,7 +151,8 @@ function propriedadeDinamica(nome, valor) {
 }
 
 // Fonte -> tanque -> válvula -> dreno, com PID opcional (corpo do PID e do medidor em XML).
-function plantaTanque({ tanque = '', valvula = '<Kv>100</Kv><OpeningPct>50</OpeningPct>', pid = '', extras = [] } = {}) {
+// O PID só atua no tanque de nível variável: os testes de PID usam a importação atmosférica.
+function plantaTanque({ tanque = '', valvula = '<Kv>100</Kv><OpeningPct>50</OpeningPct>', pid = '', extras = [], modeloTanque = DWSIM_TANK_MODEL.ATMOSFERICO } = {}) {
     return importarXml(documento([
         grafico('F', 'MaterialStream', { saidas: [['T']] }),
         grafico('T', 'Tank', { entradas: [['F']], saidas: [['V']] }),
@@ -162,7 +165,7 @@ function plantaTanque({ tanque = '', valvula = '<Kv>100</Kv><OpeningPct>50</Open
         corrente('D'),
         ...(pid ? [simulacao('PID1', 'DWSIM.UnitOperations.SpecialOps.PIDController', pid)] : []),
         ...extras
-    ]));
+    ]), { modeloTanque });
 }
 
 function corpoPid({
@@ -349,6 +352,8 @@ test('PID: avisos de objeto manipulado, sentido de ação, limites, offset, ganh
 
     // Configuração coerente (válvula de saída, ReverseActing = true, limites 0-100): sem aviso.
     assert.deepEqual(avisos({}), []);
+    const passante = avisos({}, { modeloTanque: DWSIM_TANK_MODEL.PASSANTE });
+    assert.ok(passante.some((w) => /vaso passante.*Tanque real/.test(w)), 'passante avisa que o controle de nível importado não atua');
 
     const naoValvula = avisos({ manipulado: 'OUTRA' });
     assert.ok(naoValvula.some((w) => /objeto manipulado.*"OUTRA".*não é uma válvula de entrada\/saída deste tanque/.test(w)));

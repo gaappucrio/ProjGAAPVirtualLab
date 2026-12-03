@@ -356,7 +356,12 @@ export class SistemaSimulacao extends Observable {
         this.steadyStateMonitor.reset();
         this.globalHydraulicSolver.reset();
         if (!this.isRunning) this.resetHydraulicState();
-        this.componentes.forEach((component) => component.sincronizarModoPassante?.());
+        this.componentes.forEach((component) => {
+            if (typeof component.sincronizarModoPassante !== 'function') return;
+            component.sincronizarModoPassante();
+            // Pausada, nenhum tick recalcula o tanque: o painel mostraria a pressão do modelo anterior.
+            if (!this.isRunning) component.sincronizarMetricasFisicas?.();
+        });
         this.notifySimulationConfig();
     }
 

@@ -82,7 +82,10 @@ export function setupDwsimImportController({ engine, undoManager } = {}) {
         if (!file) return;
 
         try {
-            const modeloTanque = passanteToggle?.checked ? DWSIM_TANK_MODEL.PASSANTE : DWSIM_TANK_MODEL.ATMOSFERICO;
+            // Sem a caixa no DOM, vale o padrão do importador (passante).
+            const modeloTanque = passanteToggle
+                ? (passanteToggle.checked ? DWSIM_TANK_MODEL.PASSANTE : DWSIM_TANK_MODEL.ATMOSFERICO)
+                : undefined;
             const result = await importDwsimDocument(engine, file, { undoManager, modeloTanque });
 
             if (!result.restored || result.workspace.components.length === 0) {

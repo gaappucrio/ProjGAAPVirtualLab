@@ -37,8 +37,8 @@ import { createFluidoFromProperties } from '../../domain/components/Fluido.js';
 import { normalizarAberturaPercentual } from '../../domain/components/ValvulaLogica.js';
 import { TIPO_TANQUE_ATMOSFERICO, TIPO_TANQUE_FECHADO } from '../../domain/components/TanqueLogico.js';
 
-// Como o tanque do DWSIM vira no GAAP: atmosférico (DWSIM dinâmico, Tank.vb) ou vaso fechado passante
-// (DWSIM estacionário, P entrada = P saída; exige o toggle "Tanque real" desligado para ficar passante).
+// Como o tanque do DWSIM vira no GAAP: vaso fechado passante (padrão; DWSIM estacionário) ou atmosférico (DWSIM dinâmico, Tank.vb).
+// O passante tem P entrada = P saída e exige o toggle "Tanque real" desligado.
 export const DWSIM_TANK_MODEL = Object.freeze({ ATMOSFERICO: 'atmosferico', PASSANTE: 'passante' });
 
 // ----- Conversões de unidade DWSIM -> GAAP -----
@@ -1233,7 +1233,7 @@ function reportTankControlDifferences(controlInfo, legs, graphicObjects, report)
 function tankParameters(simEl, tankName = '', simObjects = null, tankTag = '', context = {}) {
     const report = context.report || NOOP_REPORT;
     const graphicObjects = context.graphicObjects || null;
-    const passante = context.modeloTanque === DWSIM_TANK_MODEL.PASSANTE;
+    const passante = context.modeloTanque !== DWSIM_TANK_MODEL.ATMOSFERICO;
     const streamPressurePaValue = context.streamPressurePa;
     // DWSIM Volume em m³; GAAP capacidadeMaxima em litros.
     const volumeM3 = queryNumeric(simEl, 'Volume', 0)
@@ -1315,6 +1315,9 @@ function tankParameters(simEl, tankName = '', simObjects = null, tankTag = '', c
             setpointAtivo = true;
             setpoint = convertSetpoint(directSp, null);
         }
+    }
+    if (passante && setpointAtivo) {
+        report.warn('o tanque entra como vaso passante (DWSIM estacionário), com volume constante: o controle de nível importado só atua com "Tanque real" ligado ou com a importação atmosférica.');
     }
 
     return {
@@ -1816,7 +1819,7 @@ function defaultPipeParams() {
  * Traduz o grafo DWSIM em um workspace snapshot GAAP.
  * Retorna { workspace, stats } onde stats contém contadores para feedback ao usuário.
  */
-export function translateDwsimToWorkspace(parsed, { modeloTanque = DWSIM_TANK_MODEL.ATMOSFERICO } = {}) {
+export function translateDwsimToWorkspace(parsed, { modeloTanque = DWSIM_TANK_MODEL.PASSANTE } = {}) {
     const { graphicObjects, simObjects } = parsed;
     componentIdCounter = 0;
 

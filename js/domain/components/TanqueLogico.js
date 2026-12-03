@@ -91,6 +91,9 @@ export class TanqueLogico extends ComponenteFisico {
     // pausada), devolve os atuadores capturados pelo controle de nível ao comando manual.
     sincronizarModoPassante() {
         if (!this.isPassante()) return;
+        // Sem nível variável não há PSV nem ladrão atuando (o passo do passante também zera os dois).
+        this.vazaoAlivioLps = 0;
+        this.vazaoTransbordoLps = 0;
         if (this._valvulasControleNivel.size > 0 || this._bombasMantidasControleNivel.size > 0) {
             this._liberarValvulasControleNivel();
             this._liberarBombasControleNivel();

@@ -615,8 +615,8 @@ test('tanque ideal (sem coluna nem perdas nos bocais) e passante como o vaso do 
     restoreFlowchartDocument(engine, translateDwsimToWorkspace(parseDwsimXml(xml)).workspace);
     const porTag = (tag) => engine.componentes.find((c) => c.tag === tag);
     const tanque = porTag('TANK-1');
-    // O importador agora entrega o tanque aberto (como no DWSIM dinâmico); este teste confere que o
-    // vaso fechado do GAAP também reproduz o tanque passante do DWSIM estacionário.
+    // O importador já entrega o vaso fechado passante (padrão); o tipo é fixado aqui para o teste não
+    // depender do padrão do importador.
     tanque.tipoTanque = 'fechado';
     // Sem o PID, a válvula fica nos 50% gravados, como no DWSIM estacionário.
     tanque.setSetpointAtivo(false);
@@ -1525,6 +1525,26 @@ test('vaso fechado passante (Tanque real desligado): P saida = P entrada, volume
     simular(outra.engine, 10);
     assert.ok(outra.vaso.lastQin < 1e-6, `Com o colchão a 5 bar a fonte de 2 bar não entra: ${outra.vaso.lastQin}`);
     assert.ok(outra.vaso.volumeAtual < 300, 'O nível passa a variar');
+});
+
+test('toggle Tanque real com a simulacao pausada: o painel mostra a pressao do modelo novo e o alivio zera no passante', () => {
+    const { engine, vaso } = montarPlantaVasoPassante({ preCargaBar: 2 });
+    vaso.volumeAtual = 500;
+    vaso.sincronizarMetricasFisicas();
+    engine.isRunning = false; // pausada
+
+    engine.setUsarTanqueReal(true);
+    const fluido = vaso.getFluidoConteudo();
+    const esperadoBar = vaso.getPressaoGasBar(fluido) + vaso.getPressaoHidrostaticaBar(fluido);
+    assert.ok(esperadoBar > 4, `colchão comprimido pela metade: ${esperadoBar}`);
+    approx(vaso.pressaoFundoBar, esperadoBar, 1e-9, 'Tanque real ligado: fundo = gás + coluna, sem esperar um tick');
+
+    vaso.vazaoAlivioLps = 3;
+    vaso.vazaoTransbordoLps = 1;
+    engine.setUsarTanqueReal(false);
+    approx(vaso.pressaoFundoBar, 0, 1e-9, 'Passante sem rede resolvida: o fundo não fica com a pressão do colchão');
+    assert.equal(vaso.vazaoAlivioLps, 0, 'Passante não tem PSV atuando');
+    assert.equal(vaso.vazaoTransbordoLps, 0);
 });
 
 test('vaso passante nao roda o controle de nivel: a valvula fica no comando manual', () => {
