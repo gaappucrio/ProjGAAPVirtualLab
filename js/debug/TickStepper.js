@@ -7,8 +7,10 @@
 
 import { diffSnapshots, snapshotState } from './StateSnapshot.js';
 import { createTickProfiler } from './TickProfiler.js';
+import { FIXED_PHYSICS_DT_S } from '../application/engine/SimulationTickPipeline.js';
 
-const DEFAULT_DT_S = 1 / 60;
+// Mesmo passo da simulação ao vivo: passo() segue a mesma trajetória do play.
+const DEFAULT_DT_S = FIXED_PHYSICS_DT_S;
 
 export function createTickStepper({
     engine,
@@ -105,7 +107,8 @@ export function createTickStepper({
             return new Promise((resolve) => {
                 schedule(() => {
                     const rows = profiler.stop();
-                    logger.table?.(rows);
+                    if (rows.length === 0) logger.warn?.('[GAAP debug] nenhum passo de física no período (simulação pausada ou velocidade 0?).');
+                    else logger.table?.(rows);
                     resolve(rows);
                 }, seconds * 1000);
             });

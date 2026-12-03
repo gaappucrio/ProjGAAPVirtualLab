@@ -2152,6 +2152,33 @@ test('vaso passante sem entrada nao supre a bomba: succao sem liquido em vez de 
     assert.equal(bomba.sucaoSemLiquido, true, 'A bomba acusa falta de líquido');
 });
 
+test('vaso passante alimentado pela fonte supre a bomba em shutoff (descarga fechada)', () => {
+    const engine = createEngine();
+    const fonte = new FonteLogica('F-shutoff', 'F', 0, 0);
+    const tanque = new TanqueLogico('T-shutoff', 'T', 100, 0);
+    const bomba = new BombaLogica('B-shutoff', 'B', 200, 0);
+    const valvula = new ValvulaLogica('V-shutoff', 'V', 300, 0);
+    const dreno = new DrenoLogico('D-shutoff', 'D', 400, 0);
+    fonte.pressaoFonteBar = 2;
+    fonte.vazaoMaxima = 50;
+    tanque.tipoTanque = 'fechado';
+    bomba.grauAcionamento = 100;
+    bomba.acionamentoEfetivo = 100;
+    [fonte, tanque, bomba, valvula, dreno].forEach((component) => engine.add(component));
+    [[fonte, tanque], [tanque, bomba], [bomba, valvula], [valvula, dreno]].forEach(([de, para]) => {
+        de.conectarSaida(para);
+        engine.addConnection(new ConnectionModel({ sourceId: de.id, targetId: para.id }));
+    });
+    valvula.setAbertura(0);
+    runPhysicsSteps(engine, 10, 0.1);
+    assert.equal(tanque.isPassante(), true);
+    assert.ok(bomba.fluxoReal < 1e-6, `descarga fechada: ${bomba.fluxoReal}`);
+    assert.equal(bomba.sucaoSemLiquido, false, 'a sucção está afogada pela fonte através do passante');
+    assert.ok(bomba.cargaGeradaBar > 0, `shutoff gera carga: ${bomba.cargaGeradaBar}`);
+    assert.ok(bomba.pressaoDescargaAtualBar > bomba.pressaoSucaoAtualBar + 0.5,
+        `descarga ${bomba.pressaoDescargaAtualBar} × sucção ${bomba.pressaoSucaoAtualBar}`);
+});
+
 test('desligar Tanque real com a simulacao pausada devolve a valvula do controle de nivel ao manual', () => {
     const engine = createEngine();
     engine.setUsarTanqueReal(true);
@@ -2177,6 +2204,61 @@ test('desligar Tanque real com a simulacao pausada devolve a valvula do controle
     engine.setUsarTanqueReal(false);
     assert.equal(valvula.estaControladaPorSetpoint(), false, 'passante: a válvula volta ao manual mesmo pausado');
     assert.equal(tanque.setpointAtivo, true, 'o setpoint fica guardado');
+});
+
+test('religar Tanque real com a simulacao pausada recaptura a bomba do controle de nivel na hora', () => {
+    const engine = createEngine();
+    engine.setUsarTanqueReal(true);
+    const fonte = new FonteLogica('F-pid-bomba', 'F', 0, 0);
+    const bomba = new BombaLogica('B-pid-bomba', 'B', 100, 0);
+    const tanque = new TanqueLogico('T-pid-bomba', 'T', 200, 0);
+    const valvula = new ValvulaLogica('V-pid-bomba', 'V', 300, 0);
+    const dreno = new DrenoLogico('D-pid-bomba', 'D', 400, 0);
+    fonte.pressaoFonteBar = 2;
+    fonte.vazaoMaxima = 5;
+    tanque.tipoTanque = 'fechado';
+    tanque.volumeAtual = 300;
+    bomba.grauAcionamento = 100;
+    bomba.acionamentoEfetivo = 100;
+    [fonte, bomba, tanque, valvula, dreno].forEach((component) => engine.add(component));
+    [[fonte, bomba], [bomba, tanque], [tanque, valvula], [valvula, dreno]].forEach(([source, target]) => {
+        source.conectarSaida(target);
+        engine.addConnection(new ConnectionModel({ sourceId: source.id, targetId: target.id }));
+    });
+    tanque.setSetpointAtivo(true);
+    for (let i = 0; i < 20; i += 1) engine.tickPipeline.advance(0.1);
+    assert.equal(tanque.isBombaControladaPorSetpoint(bomba), true, 'no modo real o PID mantém a bomba');
+
+    engine.isRunning = false;
+    engine.setUsarTanqueReal(false);
+    assert.equal(tanque.isBombaControladaPorSetpoint(bomba), false, 'passante: a bomba volta ao manual');
+    engine.setUsarTanqueReal(true);
+    assert.equal(tanque.isBombaControladaPorSetpoint(bomba), true, 'de volta ao real, pausado: a bomba já fica travada');
+});
+
+test('bomba em shutoff com valvula aberta na succao nao acusa falta de liquido; com ela fechada, acusa', () => {
+    [[100, false], [0, true]].forEach(([aberturaSuccao, semLiquidoEsperado]) => {
+        const engine = createEngine();
+        const fonte = new FonteLogica(`F-shut-${aberturaSuccao}`, 'F', 0, 0);
+        const succao = new ValvulaLogica(`V1-shut-${aberturaSuccao}`, 'V1', 100, 0);
+        const bomba = new BombaLogica(`B-shut-${aberturaSuccao}`, 'B', 200, 0);
+        const descarga = new ValvulaLogica(`V2-shut-${aberturaSuccao}`, 'V2', 300, 0);
+        const dreno = new DrenoLogico(`D-shut-${aberturaSuccao}`, 'D', 400, 0);
+        fonte.pressaoFonteBar = 2;
+        fonte.vazaoMaxima = 50;
+        bomba.grauAcionamento = 100;
+        bomba.acionamentoEfetivo = 100;
+        [fonte, succao, bomba, descarga, dreno].forEach((component) => engine.add(component));
+        [[fonte, succao], [succao, bomba], [bomba, descarga], [descarga, dreno]].forEach(([de, para]) => {
+            de.conectarSaida(para);
+            engine.addConnection(new ConnectionModel({ sourceId: de.id, targetId: para.id }));
+        });
+        succao.setAbertura(aberturaSuccao);
+        descarga.setAbertura(0);
+        runPhysicsSteps(engine, 10, 0.1);
+        assert.equal(bomba.sucaoSemLiquido, semLiquidoEsperado, `válvula de sucção a ${aberturaSuccao}%`);
+        if (!semLiquidoEsperado) assert.ok(bomba.cargaGeradaBar > 0, `shutoff gera carga: ${bomba.cargaGeradaBar}`);
+    });
 });
 
 test('exportacao leva a coluna Tanque real', async () => {

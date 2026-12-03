@@ -276,3 +276,124 @@ test('checagens: pausarNoErro interrompe passo(n) no tick da violação', () => 
     assert.equal(result.ticks, 7);
     assert.equal(engine.isRunning, false);
 });
+
+// Frame de 150 ms reais a velocidade 1: 3 passos fixos de 0,05 s dentro de um único run().
+function runLiveFrameWithThreeSubsteps(engine) {
+    engine.isRunning = true;
+    engine.tickPipeline.run(1000); // 1º frame: só registra o relógio
+    engine.tickPipeline.run(1150);
+}
+
+test('checagens: com passo fixo, cada subpasso do frame é checado', () => {
+    const { engine, valvula } = createValveLine();
+    const monitor = createInvariantMonitor({ engine, logger: silentLogger });
+    valvula.campoDeTeste = Number.NaN;
+
+    monitor.start();
+    runLiveFrameWithThreeSubsteps(engine);
+    monitor.stop();
+
+    const [row] = monitor.report();
+    assert.equal(row.regra, 'NAO_FINITO');
+    assert.equal(row.vezes, 3);
+    assert.equal(row.ultimoTick, 3);
+});
+
+test('checagens: pausarNoErro descarta os subpassos restantes do frame', () => {
+    const { engine, valvula } = createValveLine();
+    const monitor = createInvariantMonitor({ engine, logger: silentLogger });
+    valvula.campoDeTeste = Number.NaN;
+
+    monitor.start({ pausarNoErro: true });
+    runLiveFrameWithThreeSubsteps(engine);
+    monitor.stop();
+
+    assert.equal(engine.isRunning, false);
+    assert.ok(Math.abs(engine.elapsedTime - 0.05) < 1e-9, `elapsedTime = ${engine.elapsedTime}`);
+    assert.equal(monitor.report()[0].vezes, 1);
+});
+
+test('checagens: depois da pausa por violação, o ▶ volta a avançar a física', () => {
+    const { engine, valvula } = createValveLine();
+    const monitor = createInvariantMonitor({ engine, logger: silentLogger });
+    valvula.campoDeTeste = Number.NaN;
+    monitor.start({ pausarNoErro: true });
+    runLiveFrameWithThreeSubsteps(engine);
+    delete valvula.campoDeTeste; // usuário corrige e dá ▶
+
+    engine.isRunning = true;
+    engine.tickPipeline.advance(0.05);
+    engine.isRunning = false;
+    engine.tickPipeline.advance(0.05); // pausado de novo: passo direto ainda roda
+    monitor.stop();
+
+    assert.ok(Math.abs(engine.elapsedTime - 0.15) < 1e-9, `elapsedTime = ${engine.elapsedTime}`);
+});
+
+test('medir: com vigiar pausando no erro, passos descartados não contam', async () => {
+    const { createTickProfiler } = await import('../js/debug/TickProfiler.js');
+    const { engine, valvula } = createValveLine();
+    const monitor = createInvariantMonitor({ engine, logger: silentLogger });
+    const profiler = createTickProfiler({ engine, now: () => 0 });
+    valvula.campoDeTeste = Number.NaN;
+    monitor.start({ pausarNoErro: true }); // ligado antes, como no boot do modo debug
+    profiler.start(); // camada por fora da do vigiar
+    runLiveFrameWithThreeSubsteps(engine);
+    const rows = profiler.stop();
+    monitor.stop();
+
+    assert.match(rows.at(-1).descricao, /^1 frame\(s\) · 1 passo\(s\) de física \(1 por frame\)/);
+});
+
+function createClosedTankLine({ tanqueReal = false } = {}) {
+    const engine = createEngine();
+    if (tanqueReal) engine.setUsarTanqueReal(true); // colchão de gás: toggle "Tanque real" ligado
+    const fonte = new FonteLogica('F-01', 'inlet-01', 0, 0);
+    const tanque = new TanqueLogico('T-01', 'tank-01', 160, 0);
+    const dreno = new DrenoLogico('D-01', 'outlet-01', 320, 0);
+    tanque.tipoTanque = 'fechado';
+    fonte.pressaoFonteBar = 2;
+    fonte.vazaoMaxima = 40;
+    [fonte, tanque, dreno].forEach((component) => engine.add(component));
+    connect(engine, fonte, tanque);
+    const saida = connect(engine, tanque, dreno);
+    createTickStepper({ engine, logger: silentLogger }).step(30);
+    return { engine, tanque, saida };
+}
+
+// Corta a saída pela metade, com o tanque registrando o mesmo valor (só o balanço entrada × saída quebra).
+function halveTankOutlet(engine, tanque, saida) {
+    const state = engine.connectionStateStore.get(saida);
+    state.flowLps *= 0.5;
+    tanque.lastQout = state.flowLps;
+}
+
+test('checagens: tanque passante (padrão) exige entrada = saída', () => {
+    const { engine, tanque, saida } = createClosedTankLine();
+    assert.equal(tanque.isPassante(), true);
+    assert.ok(engine.connectionStateStore.get(saida).flowLps > 0, 'o passante deve deixar passar vazão');
+    assert.deepEqual(checkInvariants(engine), []);
+
+    halveTankOutlet(engine, tanque, saida);
+    assert.deepEqual(rulesOf(checkInvariants(engine)), ['BALANCO_PASSANTE@tank-01']);
+});
+
+test('checagens: tanque real acumula; entrada ≠ saída não é violação', () => {
+    const { engine, tanque, saida } = createClosedTankLine({ tanqueReal: true });
+    assert.equal(tanque.isPassante(), false);
+    halveTankOutlet(engine, tanque, saida);
+    assert.deepEqual(checkInvariants(engine), []);
+});
+
+test('checagens: vaso fechado real não passa do volume no set da PSV', () => {
+    const { engine, tanque } = createClosedTankLine({ tanqueReal: true });
+    assert.deepEqual(checkInvariants(engine), []);
+    const volumeAlivioL = tanque.getVolumeAlivioL(engine.hydraulicContext.getComponentFluid(tanque));
+    assert.ok(volumeAlivioL < tanque.capacidadeMaxima, 'com a PSV padrão, V_set fica abaixo da capacidade');
+
+    tanque.volumeAtual = volumeAlivioL + 1;
+    assert.deepEqual(rulesOf(checkInvariants(engine)), ['VOLUME_ACIMA_PSV@tank-01']);
+
+    tanque.pressaoAlivioBar = null; // sem PSV: o limite volta a ser só a capacidade
+    assert.deepEqual(checkInvariants(engine), []);
+});

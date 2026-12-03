@@ -88,9 +88,16 @@ export class TanqueLogico extends ComponenteFisico {
     }
 
     // Ao entrar no modo passante (toggle desligado ou tipo trocado para fechado, inclusive com a simulação
-    // pausada), devolve os atuadores capturados pelo controle de nível ao comando manual.
+    // pausada), devolve os atuadores capturados pelo controle de nível ao comando manual. Ao sair dele com o
+    // controle ligado, recaptura as bombas na hora: pausada, nenhum tick do controlador faria isso, e o
+    // painel deixaria editar à mão uma bomba que o PID trava ao dar play.
     sincronizarModoPassante() {
-        if (!this.isPassante()) return;
+        if (!this.isPassante()) {
+            if (this.isControleNivelAtuante()) {
+                this._sincronizarBombasMantidasControleNivel(this.getAtuadoresControleNivel().bombas);
+            }
+            return;
+        }
         // Sem nível variável não há PSV nem ladrão atuando (o passo do passante também zera os dois).
         this.vazaoAlivioLps = 0;
         this.vazaoTransbordoLps = 0;

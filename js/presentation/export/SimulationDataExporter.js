@@ -9,7 +9,8 @@ import {
     calculateConnectionResidenceTimeS,
     calculateTankResidenceTimeS
 } from '../../domain/services/ResidenceTime.js';
-import { isEnglishLanguage, translateFluidName, translateLiteral } from '../i18n/LanguageManager.js';
+import { FLUID_PRESETS } from '../../application/config/FluidPresets.js';
+import { getFluidNameVariants, isEnglishLanguage, translateFluidName, translateLiteral } from '../i18n/LanguageManager.js';
 import { resolvePipePressureProfile } from '../monitoring/PipePressureProfile.js';
 import { resolveSinkPressureProfile } from '../monitoring/SinkPressureProfile.js';
 import { formatUnitValue, getUnitPreferences, getUnitSymbol } from '../units/DisplayUnits.js';
@@ -397,6 +398,7 @@ const EXPORT_VALUE_TRANSLATIONS_EN = {
 };
 
 const LOCALIZED_VALUE_COLUMNS = new Set([
+    'Preset do fluido',
     'Altura relativa',
     'Tanque real',
     'Regime permanente',
@@ -598,6 +600,19 @@ function buildBaseComponentRow(component) {
     };
 }
 
+// Nome do preset (não o id interno), com a mesma regra do painel: id salvo de um preset cujo fluido
+// não tem mais o nome dele (arquivo antigo) conta como personalizado.
+function describeFluidPreset(component) {
+    const presetId = component.fluidoEntradaPresetId;
+    if (!presetId) return '';
+    const preset = FLUID_PRESETS[presetId];
+    const fluidName = String(component.fluidoEntrada?.nome || '').trim();
+    if (preset && getFluidNameVariants(preset.nome).some((name) => String(name || '').trim() === fluidName)) {
+        return preset.nome;
+    }
+    return 'Personalizado';
+}
+
 function buildComponentRow(component, engine = null) {
     const row = buildBaseComponentRow(component);
 
@@ -605,7 +620,7 @@ function buildComponentRow(component, engine = null) {
         row['Pressão de alimentação (bar)'] = numberValue(component.pressaoFonteBar, 5);
         row['Vazão máxima da fonte (L/s)'] = numberValue(component.vazaoMaxima, 5);
         row['Vazão entregue pela fonte (L/s)'] = numberValue(component.fluxoReal, 5);
-        row['Preset do fluido'] = component.fluidoEntradaPresetId || '';
+        row['Preset do fluido'] = describeFluidPreset(component);
         assignFluidColumns(row, '', component.fluidoEntrada);
     }
 

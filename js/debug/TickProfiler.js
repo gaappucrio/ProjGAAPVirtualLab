@@ -2,6 +2,8 @@
 // DEBUG: medidor de tempo por fase do tick
 // Arquivo: js/debug/TickProfiler.js
 // A lista de fases abaixo segue a ordem real de SimulationTickPipeline.run() (advance + updatePipesVisual).
+// Com o passo fixo, um frame (run) roda de 0 a N passos de física (advance): cada linha é medida por
+// frame, somando os passos dele. Frames sem nenhum passo (só visual) ficam fora das médias.
 // =============================================
 
 import { wrapMethod } from './MethodWrap.js';
@@ -22,6 +24,14 @@ function phaseTarget({ owner }, engine) {
     if (owner === 'engine') return engine;
     if (owner === 'monitor') return engine.steadyStateMonitor;
     return engine.tickPipeline;
+}
+
+function describeTotal(frameCount, steps, skipped) {
+    // Passo a passo (__GAAP.passo): 1 passo por frame, e o texto continua "N tick(s)".
+    if (steps === frameCount && skipped === 0) return `${frameCount} tick(s)`;
+    const perFrame = Math.round((steps / frameCount) * 100) / 100;
+    const extra = skipped > 0 ? ` · ${skipped} frame(s) sem passo fora da média` : '';
+    return `${frameCount} frame(s) · ${steps} passo(s) de física (${perFrame} por frame)${extra}`;
 }
 
 const REST_LABEL = 'restante (evento update_painel → painéis e gráficos)';
@@ -51,7 +61,7 @@ export function createTickProfiler({ engine, now = () => globalThis.performance.
     const createRunWrapper = (original) => function profiledRun(...args) {
         if (!active || currentTick || !engine.isRunning) return original.apply(this, args);
 
-        currentTick = { fases: {}, totalMs: 0 };
+        currentTick = { fases: {}, totalMs: 0, passos: 0 };
         const start = now();
         try {
             return original.apply(this, args);
@@ -60,6 +70,16 @@ export function createTickProfiler({ engine, now = () => globalThis.performance.
             ticks.push(currentTick);
             currentTick = null;
         }
+    };
+
+    // Conta só os passos que de fato rodaram: o vigiar (pausarNoErro) pode descartar os
+    // subpassos restantes do frame, e esta camada pode estar por fora da dele.
+    const createAdvanceCounter = (original) => function countedAdvance(...args) {
+        if (!active || !currentTick) return original.apply(this, args);
+        const startTime = engine.elapsedTime;
+        const result = original.apply(this, args);
+        if (engine.elapsedTime !== startTime) currentTick.passos += 1;
+        return result;
     };
 
     const profiler = {
@@ -75,6 +95,7 @@ export function createTickProfiler({ engine, now = () => globalThis.performance.
             const pipeline = engine.tickPipeline;
             restoreFns = [
                 wrapMethod(pipeline, 'run', createRunWrapper),
+                wrapMethod(pipeline, 'advance', createAdvanceCounter),
                 ...TICK_PHASES
                     .filter((phase) => typeof phaseTarget(phase, engine)?.[phase.method] === 'function')
                     .map((phase) =>
@@ -91,7 +112,11 @@ export function createTickProfiler({ engine, now = () => globalThis.performance.
         },
 
         report() {
-            if (ticks.length === 0) return [];
+            // Frames sem passo de física só redesenham: entrariam como ~0 ms e puxariam a média para baixo.
+            const frames = ticks.filter((tick) => tick.passos > 0);
+            if (frames.length === 0) return [];
+            const skipped = ticks.length - frames.length;
+            const steps = frames.reduce((sum, tick) => sum + tick.passos, 0);
 
             const stats = (values) => ({
                 mediaMs: round(values.reduce((sum, value) => sum + value, 0) / values.length),
@@ -102,14 +127,14 @@ export function createTickProfiler({ engine, now = () => globalThis.performance.
                 ordem: index + 1,
                 fase: phaseKey(phase),
                 descricao: phase.descricao,
-                ...stats(ticks.map((tick) => tick.fases[phaseKey(phase)] || 0))
+                ...stats(frames.map((tick) => tick.fases[phaseKey(phase)] || 0))
             }));
 
-            const rest = ticks.map((tick) => Math.max(0,
+            const rest = frames.map((tick) => Math.max(0,
                 tick.totalMs - TICK_PHASES.reduce((sum, phase) => sum + (tick.fases[phaseKey(phase)] || 0), 0)
             ));
             rows.push({ ordem: rows.length + 1, fase: 'notify(panelUpdate)', descricao: REST_LABEL, ...stats(rest) });
-            rows.push({ ordem: '', fase: 'TOTAL', descricao: `${ticks.length} tick(s)`, ...stats(ticks.map((tick) => tick.totalMs)) });
+            rows.push({ ordem: '', fase: 'TOTAL', descricao: describeTotal(frames.length, steps, skipped), ...stats(frames.map((tick) => tick.totalMs)) });
             return rows;
         },
 

@@ -220,3 +220,37 @@ test('cavidade isolada atrás de válvula fechada é mantida até reabrir e depo
     assert.ok(erroMassaL < 1e-9, `Massa fecha (erro ${erroMassaL} L)`);
     assert.deepEqual(violacoes, [], 'Invariantes limpas');
 });
+
+test('golpe de aríete a jusante de vaso passante (padrão): cavidade abre no bocal, sem pressão abaixo do vácuo', () => {
+    const engine = createEngine();
+    const fonte = new FonteLogica('F-pas', 'F-pas', 0, 0);
+    const valvula = new ValvulaLogica('V-pas', 'V-pas', 100, 0);
+    const tanque = new TanqueLogico('T-pas', 'T-pas', 200, 0);
+    const dreno = new DrenoLogico('D-pas', 'D-pas', 300, 0);
+    fonte.pressaoFonteBar = 2;
+    fonte.vazaoMaxima = 1000;
+    dreno.pressaoSaidaBar = 0;
+    tanque.tipoTanque = 'fechado';
+    [fonte, valvula, tanque, dreno].forEach((c) => engine.add(c));
+    conectar(engine, fonte, valvula, { comprimentoM: 50 });
+    conectar(engine, valvula, tanque, { comprimentoM: 0 });
+    conectar(engine, tanque, dreno, { comprimentoM: 50 });
+    assert.equal(tanque.isPassante(), true);
+    valvula.setAbertura(100);
+    advance(engine, 60, 0.05);
+
+    valvula.setAbertura(10);
+    const pvGauge = pvManometricaBar(fonte.fluidoEntrada);
+    let pressaoMinimaBar = Infinity;
+    let picoL = 0;
+    const violacoes = [];
+    advance(engine, 20, 0.05, () => {
+        pressaoMinimaBar = Math.min(pressaoMinimaBar, ...Object.values(tanque.estadoHidraulico.pressaoNoPorta || {}));
+        picoL = Math.max(picoL, totalCavityL(engine));
+        violacoes.push(...checkInvariants(engine));
+    });
+
+    assert.ok(picoL > 0.1, `a cavidade deve abrir no bocal do passante: ${picoL} L`);
+    assert.ok(pressaoMinimaBar >= pvGauge - 1e-6, `pressão mínima ${pressaoMinimaBar} bar abaixo da Pv ${pvGauge}`);
+    assert.deepEqual(violacoes.map((v) => `${v.regra}@${v.onde}`), []);
+});

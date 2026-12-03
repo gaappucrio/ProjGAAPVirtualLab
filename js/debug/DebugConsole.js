@@ -169,7 +169,7 @@ export function createDebugApi({ engine, runtime = {}, logger = console } = {}) 
                 { comando: '__GAAP.eventos({ tipo, tag, ultimos })', descricao: 'tabela dos últimos eventos registrados' },
                 { comando: '__GAAP.resumoEventos()', descricao: 'contagem por origem e tipo, sem parar o rastreio' },
                 { comando: '__GAAP.passo(n)', descricao: 'pausa e avança n ticks (padrão 1); mostra o que mudou e o tempo de cada fase' },
-                { comando: '__GAAP.passo(n, { dt: 0.05 })', descricao: 'idem, com passo de tempo escolhido em segundos (máx. 0.1)' },
+                { comando: '__GAAP.passo(n, { dt: 0.05 })', descricao: 'idem, com passo de tempo escolhido em segundos (o play usa 0.05)' },
                 { comando: '__GAAP.medir(3)', descricao: 'com a simulação rodando, mede o tempo de cada fase por 3 s' },
                 { comando: '__GAAP.checagens()', descricao: 'violações físicas registradas (checagem automática a cada tick)' },
                 { comando: '__GAAP.vigiar({ pausarNoErro: true })', descricao: 'pausa a simulação na primeira violação nova' },
