@@ -3,7 +3,8 @@
 // Arquivo: js/presentation/controllers/DwsimImportController.js
 // =============================================
 //
-// Liga o botão #btn-import-dwsim ao input de arquivo #input-import-dwsim,
+// Liga o botão #btn-import-dwsim a um popup (#dwsim-import-modal) que pergunta
+// como importar os tanques; a opção escolhida abre o input #input-import-dwsim,
 // chama o importDwsimDocument e exibe feedback (alerta) ao usuário.
 
 import { DWSIM_TANK_MODEL, importDwsimDocument } from '../import/DwsimImporter.js';
@@ -46,6 +47,21 @@ export function formatImportReport(stats, language = getLanguage()) {
         + formatList(labels.defaults, defaultLines, labels);
 }
 
+// Converte a opção do popup (data-tank-model) no modelo do importador; o padrão é passante.
+export function resolveDwsimTankModel(choice) {
+    return choice === DWSIM_TANK_MODEL.ATMOSFERICO ? DWSIM_TANK_MODEL.ATMOSFERICO : DWSIM_TANK_MODEL.PASSANTE;
+}
+
+const MODAL_TEXT_KEYS = [
+    ['dwsim-import-title', 'toolbar.importDwsimChooseTitle'],
+    ['dwsim-import-intro', 'toolbar.importDwsimChooseIntro'],
+    ['btn-dwsim-import-cancel', 'toolbar.importDwsimCancel']
+];
+const OPTION_TEXT_KEYS = [
+    ['btn-dwsim-import-passante', 'toolbar.importDwsimPassThroughOption', 'toolbar.importDwsimPassThroughDesc'],
+    ['btn-dwsim-import-atmosferico', 'toolbar.importDwsimAtmosphericOption', 'toolbar.importDwsimAtmosphericDesc']
+];
+
 function alertUser(message) {
     if (typeof globalThis.alert === 'function') {
         globalThis.alert(message);
@@ -55,38 +71,85 @@ function alertUser(message) {
     console.warn('[DwsimImportController]', message);
 }
 
-export function setupDwsimImportController({ engine, undoManager } = {}) {
+// importDocument é injetável só para os testes (padrão: o importador real).
+export function setupDwsimImportController({ engine, undoManager, importDocument = importDwsimDocument } = {}) {
     if (!engine || typeof document === 'undefined') return null;
 
     const btnImport = document.getElementById('btn-import-dwsim');
     const importInput = document.getElementById('input-import-dwsim');
     const importText = btnImport?.querySelector('span');
-    // Escolha de tradução do tanque, lida só na hora de importar (depois, o tipo fica no snapshot do tanque).
-    const passanteToggle = document.getElementById('toggle-import-dwsim-passante');
-    const passanteLabel = document.getElementById('label-import-dwsim-passante');
-    const passanteText = passanteLabel?.querySelector('span');
+    // Popup que pergunta como importar os tanques. A escolha vale só para esta
+    // importação (depois, o tipo fica no snapshot de cada tanque).
+    const modal = document.getElementById('dwsim-import-modal');
+    const closeButton = document.getElementById('btn-dwsim-import-close');
+    const optionButtons = modal ? [...modal.querySelectorAll('[data-tank-model]')] : [];
+    let modeloTanque = DWSIM_TANK_MODEL.PASSANTE;
 
     const updateLabels = () => {
         if (importText) importText.textContent = t('toolbar.importDwsim');
         if (btnImport) btnImport.title = t('toolbar.importDwsimTitle');
-        if (passanteText) passanteText.textContent = t('toolbar.importDwsimPassThrough');
-        if (passanteLabel) passanteLabel.title = t('toolbar.importDwsimPassThroughTitle');
+        MODAL_TEXT_KEYS.forEach(([id, key]) => {
+            const element = document.getElementById(id);
+            if (element) element.textContent = t(key);
+        });
+        OPTION_TEXT_KEYS.forEach(([id, titleKey, descKey]) => {
+            const option = document.getElementById(id);
+            const title = option?.querySelector('b');
+            const desc = option?.querySelector('span');
+            if (title) title.textContent = t(titleKey);
+            if (desc) desc.textContent = t(descKey);
+        });
+        if (closeButton) {
+            closeButton.title = t('toolbar.importDwsimCancel');
+            closeButton.setAttribute('aria-label', t('toolbar.importDwsimCancel'));
+        }
+    };
+
+    const isModalOpen = () => modal?.classList.contains('is-open') ?? false;
+    const closeModal = () => {
+        if (!modal) return;
+        // O foco sai do popup antes do aria-hidden (o navegador bloqueia aria-hidden com foco dentro).
+        // focus() não gasta o gesto do usuário: o seletor de arquivo ainda abre depois.
+        btnImport?.focus();
+        modal.classList.remove('is-open');
+        modal.setAttribute('aria-hidden', 'true');
     };
 
     btnImport?.addEventListener('click', () => {
-        importInput?.click();
+        // Sem o popup no DOM, abre o arquivo direto com o padrão do importador (passante).
+        if (!modal) {
+            modeloTanque = DWSIM_TANK_MODEL.PASSANTE;
+            importInput?.click();
+            return;
+        }
+        modal.classList.add('is-open');
+        modal.setAttribute('aria-hidden', 'false');
+        optionButtons[0]?.focus();
     });
+
+    optionButtons.forEach((option) => option.addEventListener('click', () => {
+        modeloTanque = resolveDwsimTankModel(option.dataset.tankModel);
+        closeModal();
+        // Síncrono, dentro do clique: o navegador só abre o seletor de arquivo durante um gesto do usuário.
+        importInput?.click();
+    }));
+
+    modal?.querySelectorAll('[data-dwsim-import-close]').forEach((target) => {
+        target.addEventListener('click', () => closeModal());
+    });
+
+    const onKeydown = (event) => {
+        if (event.key !== 'Escape' || !isModalOpen()) return;
+        closeModal();
+    };
+    document.addEventListener('keydown', onKeydown);
 
     importInput?.addEventListener('change', async (event) => {
         const file = event.target.files?.[0];
         if (!file) return;
 
         try {
-            // Sem a caixa no DOM, vale o padrão do importador (passante).
-            const modeloTanque = passanteToggle
-                ? (passanteToggle.checked ? DWSIM_TANK_MODEL.PASSANTE : DWSIM_TANK_MODEL.ATMOSFERICO)
-                : undefined;
-            const result = await importDwsimDocument(engine, file, { undoManager, modeloTanque });
+            const result = await importDocument(engine, file, { undoManager, modeloTanque });
 
             if (!result.restored || result.workspace.components.length === 0) {
                 alertUser(t('toolbar.importDwsimEmpty'));
@@ -121,5 +184,8 @@ export function setupDwsimImportController({ engine, undoManager } = {}) {
     updateLabels();
     const unsubscribeLanguage = subscribeLanguageChanges(updateLabels);
 
-    return () => unsubscribeLanguage();
+    return () => {
+        unsubscribeLanguage();
+        document.removeEventListener('keydown', onKeydown);
+    };
 }

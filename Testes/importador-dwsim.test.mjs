@@ -796,3 +796,168 @@ test('controller: o relatório da importação lista tipos ignorados, avisos e p
     assert.match(texto, /V: Cv = 160/);
     assert.equal(formatImportReport({ skippedTypes: new Set(), warnings: [], defaults: [] }, 'pt'), '');
 });
+
+// DOM mínimo para o popup "Importar DWSIM": só o que o controller usa.
+function criarDomDoPopup() {
+    const docListeners = {};
+    const doc = { activeElement: null };
+    const criar = (id, { dataset = {}, filhos = {} } = {}) => {
+        const listeners = {};
+        const classes = new Set();
+        return {
+            id, dataset, attributes: {}, textContent: '', title: '', children: [], clicks: 0, filhos,
+            classList: { add: (c) => classes.add(c), remove: (c) => classes.delete(c), contains: (c) => classes.has(c) },
+            addEventListener: (type, fn) => { (listeners[type] ||= []).push(fn); },
+            dispatch(type, event) { return (listeners[type] || []).map((fn) => fn(event)); },
+            setAttribute(name, value) {
+                // Imita o navegador: aria-hidden com o foco dentro do popup é bloqueado.
+                if (name === 'aria-hidden' && value === 'true' && this.children.includes(doc.activeElement)) {
+                    throw new Error('aria-hidden com o foco dentro do popup');
+                }
+                this.attributes[name] = value;
+            },
+            focus() { doc.activeElement = this; },
+            click() { this.clicks += 1; this.dispatch('click', { target: this }); },
+            querySelector(selector) { return this.filhos[selector] || null; },
+            querySelectorAll(selector) {
+                if (selector === '[data-tank-model]') return this.children.filter((c) => 'tankModel' in c.dataset);
+                if (selector === '[data-dwsim-import-close]') return this.children.filter((c) => 'dwsimImportClose' in c.dataset);
+                return [];
+            }
+        };
+    };
+    const opcao = (id, tankModel) => criar(id, { dataset: { tankModel }, filhos: { b: criar(`${id}-b`), span: criar(`${id}-span`) } });
+    const fechar = (id) => criar(id, { dataset: { dwsimImportClose: '' } });
+    const elementos = {
+        'btn-import-dwsim': criar('btn-import-dwsim', { filhos: { span: criar('btn-import-dwsim-span') } }),
+        'input-import-dwsim': criar('input-import-dwsim'),
+        'dwsim-import-modal': criar('dwsim-import-modal'),
+        'dwsim-import-title': criar('dwsim-import-title'),
+        'dwsim-import-intro': criar('dwsim-import-intro'),
+        'btn-dwsim-import-close': fechar('btn-dwsim-import-close'),
+        'btn-dwsim-import-passante': opcao('btn-dwsim-import-passante', 'passante'),
+        'btn-dwsim-import-atmosferico': opcao('btn-dwsim-import-atmosferico', 'atmosferico'),
+        'btn-dwsim-import-cancel': fechar('btn-dwsim-import-cancel'),
+        backdrop: fechar('backdrop')
+    };
+    elementos['dwsim-import-modal'].children.push(
+        elementos.backdrop, elementos['btn-dwsim-import-close'], elementos['btn-dwsim-import-passante'],
+        elementos['btn-dwsim-import-atmosferico'], elementos['btn-dwsim-import-cancel']
+    );
+    Object.assign(doc, {
+        getElementById: (id) => elementos[id] || null,
+        addEventListener: (type, fn) => { (docListeners[type] ||= []).push(fn); },
+        removeEventListener: (type, fn) => { docListeners[type] = (docListeners[type] || []).filter((f) => f !== fn); },
+        keydown: (key) => (docListeners.keydown || []).forEach((fn) => fn({ key }))
+    });
+    return { doc, elementos };
+}
+
+// Monta o controller sobre o DOM falso, com um importador falso que só registra a chamada.
+async function comPopup(fn) {
+    const { setupDwsimImportController } = await import('../js/presentation/controllers/DwsimImportController.js');
+    const { doc, elementos } = criarDomDoPopup();
+    const chamadas = [];
+    const importDocument = async (_engine, file, options) => {
+        chamadas.push({ file, options });
+        return { restored: false, workspace: { components: [] }, stats: {} };
+    };
+    const documentoAnterior = globalThis.document;
+    const alertAnterior = globalThis.alert;
+    globalThis.document = doc;
+    globalThis.alert = () => {};
+    try {
+        const teardown = setupDwsimImportController({ engine: {}, importDocument });
+        await fn({ doc, elementos, chamadas });
+        teardown();
+    } finally {
+        globalThis.document = documentoAnterior;
+        globalThis.alert = alertAnterior;
+    }
+}
+
+async function escolherEImportar(elementos, idOpcao) {
+    elementos['btn-import-dwsim'].click();
+    elementos[idOpcao].click();
+    const event = { target: { files: [{ name: 'planta.dwxmz' }], value: 'planta.dwxmz' } };
+    await Promise.all(elementos['input-import-dwsim'].dispatch('change', event));
+}
+
+test('controller: a opção do popup vira o modelo do tanque; o padrão é passante', async () => {
+    const { resolveDwsimTankModel } = await import('../js/presentation/controllers/DwsimImportController.js');
+    assert.equal(resolveDwsimTankModel('atmosferico'), DWSIM_TANK_MODEL.ATMOSFERICO);
+    assert.equal(resolveDwsimTankModel('passante'), DWSIM_TANK_MODEL.PASSANTE);
+    assert.equal(resolveDwsimTankModel(undefined), DWSIM_TANK_MODEL.PASSANTE);
+});
+
+test('controller: "Importar DWSIM" abre o popup antes do arquivo; Esc, ✖, Cancelar e fundo fecham sem importar', async () => {
+    await comPopup(async ({ doc, elementos, chamadas }) => {
+        const modal = elementos['dwsim-import-modal'];
+        const input = elementos['input-import-dwsim'];
+        const abrir = () => {
+            elementos['btn-import-dwsim'].click();
+            assert.ok(modal.classList.contains('is-open'), 'o clique abre o popup');
+            assert.equal(modal.attributes['aria-hidden'], 'false');
+            assert.equal(doc.activeElement, elementos['btn-dwsim-import-passante'], 'o foco vai para a opção recomendada');
+        };
+        const conferirFechado = (como) => {
+            assert.ok(!modal.classList.contains('is-open'), `${como} fecha o popup`);
+            assert.equal(modal.attributes['aria-hidden'], 'true');
+            assert.equal(doc.activeElement, elementos['btn-import-dwsim'], `${como} devolve o foco ao botão`);
+            assert.equal(input.clicks, 0, `${como} não abre o seletor de arquivo`);
+        };
+
+        abrir();
+        doc.keydown('Escape');
+        conferirFechado('Esc');
+        for (const id of ['btn-dwsim-import-close', 'btn-dwsim-import-cancel', 'backdrop']) {
+            abrir();
+            elementos[id].click();
+            conferirFechado(id);
+        }
+        assert.equal(chamadas.length, 0);
+    });
+});
+
+test('controller: a opção escolhida no popup abre o arquivo e chega ao importador', async () => {
+    await comPopup(async ({ doc, elementos, chamadas }) => {
+        await escolherEImportar(elementos, 'btn-dwsim-import-atmosferico');
+        assert.equal(elementos['input-import-dwsim'].clicks, 1, 'a escolha abre o seletor de arquivo no mesmo clique');
+        assert.ok(!elementos['dwsim-import-modal'].classList.contains('is-open'), 'a escolha fecha o popup');
+        assert.equal(doc.activeElement, elementos['btn-import-dwsim'], 'o foco sai do popup');
+        await escolherEImportar(elementos, 'btn-dwsim-import-passante');
+        assert.deepEqual(chamadas.map((c) => c.options.modeloTanque), [DWSIM_TANK_MODEL.ATMOSFERICO, DWSIM_TANK_MODEL.PASSANTE]);
+        assert.equal(chamadas[0].file.name, 'planta.dwxmz');
+    });
+});
+
+test('controller: os textos do popup existem em PT e EN', async () => {
+    const { setLanguage, getLanguage } = await import('../js/presentation/i18n/LanguageManager.js');
+    const trocarIdioma = (idioma) => {
+        try { setLanguage(idioma); } catch { /* listener de outro teste sem DOM */ }
+    };
+    const textos = (elementos) => [
+        elementos['dwsim-import-title'].textContent,
+        elementos['dwsim-import-intro'].textContent,
+        elementos['btn-dwsim-import-cancel'].textContent,
+        elementos['btn-dwsim-import-close'].title,
+        ...['btn-dwsim-import-passante', 'btn-dwsim-import-atmosferico'].flatMap((id) => [
+            elementos[id].filhos.b.textContent, elementos[id].filhos.span.textContent
+        ])
+    ];
+    const anterior = getLanguage();
+    const lidos = {};
+    try {
+        for (const idioma of ['pt', 'en']) {
+            trocarIdioma(idioma);
+            await comPopup(async ({ elementos }) => { lidos[idioma] = textos(elementos); });
+        }
+    } finally {
+        trocarIdioma(anterior);
+    }
+    for (const idioma of ['pt', 'en']) {
+        lidos[idioma].forEach((texto, i) => assert.ok(texto.length > 0, `texto ${i} vazio em ${idioma}`));
+    }
+    assert.equal(lidos.pt[0], 'Como importar os tanques?');
+    assert.equal(lidos.en[0], 'How should the tanks be imported?');
+});

@@ -1004,6 +1004,99 @@
       font-size: 13px;
   }
 
+  /* Popup "Importar DWSIM": escolha de como importar os tanques. */
+  .dwsim-import-intro {
+      margin: 8px 0 4px;
+      color: #34495e;
+      font-size: 13px;
+      line-height: 1.45;
+  }
+
+  .dwsim-import-option {
+      display: grid;
+      gap: 4px;
+      margin-top: 10px;
+      padding: 12px 14px;
+      border: 1px solid #dfe6e9;
+      border-radius: 8px;
+      background: #f8fbfc;
+      color: #34495e;
+      font: inherit;
+      font-size: 13px;
+      line-height: 1.45;
+      text-align: left;
+      cursor: pointer;
+  }
+
+  .dwsim-import-option b {
+      color: #1f3a4a;
+  }
+
+  .dwsim-import-option:hover,
+  .dwsim-import-option:focus-visible {
+      border-color: #3498db;
+      background: #eef6fc;
+  }
+
+  .dwsim-import-option:focus-visible,
+  .dwsim-import-actions button:focus-visible {
+      outline: 2px solid #3498db;
+      outline-offset: 2px;
+  }
+
+  .dwsim-import-actions {
+      display: flex;
+      justify-content: flex-end;
+      margin-top: 14px;
+  }
+
+  .dwsim-import-actions button {
+      padding: 6px 14px;
+      border: 1px solid #bdc3c7;
+      border-radius: 6px;
+      background: #fff;
+      color: #2c3e50;
+      font: inherit;
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+  }
+
+  .dwsim-import-actions button:hover,
+  .dwsim-import-actions button:focus-visible {
+      border-color: #3498db;
+      color: #2980b9;
+  }
+
+  body.theme-dark .dwsim-import-intro,
+  body.theme-dark .dwsim-import-option {
+      color: var(--gaap-text-muted) !important;
+  }
+
+  body.theme-dark .dwsim-import-option,
+  body.theme-dark .dwsim-import-actions button {
+      background: var(--gaap-surface-muted) !important;
+      border-color: var(--gaap-border) !important;
+  }
+
+  body.theme-dark .dwsim-import-option b,
+  body.theme-dark .dwsim-import-actions button {
+      color: var(--gaap-text) !important;
+  }
+
+  body.theme-dark .dwsim-import-option:hover,
+  body.theme-dark .dwsim-import-option:focus-visible,
+  body.theme-dark .dwsim-import-actions button:hover,
+  body.theme-dark .dwsim-import-actions button:focus-visible {
+      border-color: var(--gaap-accent) !important;
+      background: var(--gaap-accent-soft) !important;
+  }
+
+  body.theme-dark .dwsim-import-option:focus-visible,
+  body.theme-dark .dwsim-import-actions button:focus-visible {
+      outline-color: var(--gaap-accent);
+  }
+
   .sandbox-container {
       display: flex;
       /* Layout flexível para organizar os painéis laterais e o workspace principal em uma linha, permitindo que eles se ajustem dinamicamente ao tamanho da janela */

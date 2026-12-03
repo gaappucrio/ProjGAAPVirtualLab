@@ -36,10 +36,6 @@
             <button id="btn-import-dwsim" class="toolbar-toggle import-dwsim-button" type="button" title="Importa uma simulação do DWSIM (.dwxmz ou .dwxm)." style="display:inline-flex; align-items:center; gap:8px; padding:8px 12px; border:1px solid #dfe6e9; border-radius:999px; background:#f8fbfc; color:#2c3e50; font-size:13px; font-weight:700; cursor:pointer; user-select:none;">
                 <span>Importar DWSIM</span>
             </button>
-            <label id="label-import-dwsim-passante" class="toolbar-toggle" for="toggle-import-dwsim-passante" title="Vale para a próxima importação do DWSIM. Ligado (padrão): o tanque entra como vaso fechado passante, como no DWSIM estacionário (a pressão de saída é a de entrada; deixe &quot;Tanque real&quot; desligado). Desligado: entra atmosférico, como no DWSIM dinâmico." style="display:inline-flex; align-items:center; gap:8px; padding:8px 12px; border:1px solid #dfe6e9; border-radius:999px; background:#f8fbfc; color:#2c3e50; font-size:13px; font-weight:700; cursor:pointer; user-select:none;">
-                <input type="checkbox" id="toggle-import-dwsim-passante" checked>
-                <span>Tanque passante</span>
-            </label>
             <input type="file" id="input-import-dwsim" accept=".dwxmz,.dwxm,application/zip,application/xml,text/xml" hidden>
             <input type="file" id="input-import-flowchart" accept=".json,.gaap-flow.json,application/json" hidden>
             <label class="toolbar-toggle" for="toggle-language" title="Alterna os textos do laboratório entre português e inglês." style="display:inline-flex; align-items:center; gap:8px; padding:8px 12px; border:1px solid #dfe6e9; border-radius:999px; background:#f8fbfc; color:#2c3e50; font-size:13px; font-weight:700; cursor:pointer; user-select:none;">
@@ -65,6 +61,30 @@
         </div>
     </div>
     
+    <div id="dwsim-import-modal" class="help-modal" aria-hidden="true">
+        <div class="help-backdrop" data-dwsim-import-close></div>
+        <section class="help-dialog" role="dialog" aria-modal="true" aria-labelledby="dwsim-import-title" aria-describedby="dwsim-import-intro">
+            <div class="help-dialog-header">
+                <h3 id="dwsim-import-title">Como importar os tanques?</h3>
+                <button id="btn-dwsim-import-close" class="help-close" type="button" title="Cancelar" aria-label="Cancelar" data-dwsim-import-close>&#10006;</button>
+            </div>
+            <div class="help-command-list">
+                <p id="dwsim-import-intro" class="dwsim-import-intro">Escolha como os tanques do arquivo DWSIM entram no laboratório. Só vale para esta importação.</p>
+                <button id="btn-dwsim-import-passante" class="dwsim-import-option" type="button" data-tank-model="passante">
+                    <b>Tanque passante (recomendado)</b>
+                    <span>Vaso fechado, como no DWSIM estacionário: a pressão de saída é a de entrada e o volume fica constante. A pré-carga, a PSV e o controle de nível não atuam. Deixe "Tanque real" desligado.</span>
+                </button>
+                <button id="btn-dwsim-import-atmosferico" class="dwsim-import-option" type="button" data-tank-model="atmosferico">
+                    <b>Tanque atmosférico</b>
+                    <span>Como no DWSIM dinâmico: tanque aberto, o nível sobe e desce e a pressão de saída vem da coluna de líquido.</span>
+                </button>
+                <div class="dwsim-import-actions">
+                    <button id="btn-dwsim-import-cancel" type="button" data-dwsim-import-close>Cancelar</button>
+                </div>
+            </div>
+        </section>
+    </div>
+
     <div id="help-modal" class="help-modal" aria-hidden="true">
         <div class="help-backdrop" data-help-close></div>
         <section class="help-dialog" role="dialog" aria-modal="true" aria-labelledby="help-title">
