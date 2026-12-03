@@ -8,19 +8,20 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 
-import { SistemaSimulacao } from '../js/application/engine/SimulationEngine.js';
+import { FLUID_PRESETS, SistemaSimulacao } from '../js/application/engine/SimulationEngine.js';
 import { ConnectionModel } from '../js/domain/models/ConnectionModel.js';
 import { BombaLogica } from '../js/domain/components/BombaLogica.js';
 import { DrenoLogico } from '../js/domain/components/DrenoLogico.js';
 import { FonteLogica } from '../js/domain/components/FonteLogica.js';
 import { TanqueLogico } from '../js/domain/components/TanqueLogico.js';
 import { TrocadorCalorLogico } from '../js/domain/components/TrocadorCalorLogico.js';
-import { calculateMeanSpecificHeat, createFluidoFromProperties } from '../js/domain/components/Fluido.js';
+import { calculateMeanSpecificHeat, createFluidoFromProperties, updateFluidoProperties } from '../js/domain/components/Fluido.js';
+import { chenFrictionFactor, churchillFrictionFactor, darcyFrictionFactor } from '../js/domain/services/PipeHydraulics.js';
 import { ValvulaLogica, cvToKv } from '../js/domain/components/ValvulaLogica.js';
 import { referenciaPerdaBocal } from '../js/domain/components/BocalHidraulico.js';
 import { restoreFlowchartDocument } from '../js/presentation/flowchart/FlowchartPersistence.js';
 import { resolvePipePressureProfile } from '../js/presentation/monitoring/PipePressureProfile.js';
-import { parseDwsimXml, readDwsimFile, translateDwsimToWorkspace } from '../js/presentation/import/DwsimImporter.js';
+import { DWSIM_TANK_MODEL, parseDwsimXml, readDwsimFile, translateDwsimToWorkspace } from '../js/presentation/import/DwsimImporter.js';
 
 const RHO_AGUA = 997;
 const TUBO_DESPREZIVEL = Object.freeze({ comprimentoM: 1, diameterM: 0.3 });
@@ -154,8 +155,10 @@ test('bomba seguida de valvula opera na intersecao das curvas da bomba e do sist
     assert.equal(bomba.fatorCavitacaoAtual, 1, 'Sucao pressurizada nao cavita');
 });
 
-test('NPSHa segue o Hydraulic Institute: carga estatica absoluta + v^2/2g na velocidade do cano de succao', () => {
+// Bomba aspirando de uma fonte por um cano de Ø 0,05 m (diferente do bocal fixo de 0,08 m da bomba).
+function montarBombaNpsha({ realista }) {
     const engine = createEngine();
+    engine.usarNpshaRealista = realista;
     const fonte = new FonteLogica('F-npsh', 'F-npsh', 0, 0);
     const bomba = new BombaLogica('P-npsh', 'P-npsh', 0, 0);
     const valvula = criarValvula('V-npsh', 160);
@@ -167,7 +170,7 @@ test('NPSHa segue o Hydraulic Institute: carga estatica absoluta + v^2/2g na vel
     bomba.grauAcionamento = 100;
     bomba.acionamentoEfetivo = 100;
     [fonte, bomba, valvula, dreno].forEach((c) => engine.add(c));
-    const diametroSucaoM = 0.05; // diferente do bocal fixo de 0,08 m da bomba
+    const diametroSucaoM = 0.05;
     conectar(engine, fonte, bomba, { comprimentoM: 1, diameterM: diametroSucaoM });
     conectar(engine, bomba, valvula, TUBO_DESPREZIVEL);
     conectar(engine, valvula, dreno, TUBO_DESPREZIVEL);
@@ -181,8 +184,21 @@ test('NPSHa segue o Hydraulic Institute: carga estatica absoluta + v^2/2g na vel
     const cargaEstaticaM = ((fluido.pressaoAtmosfericaBar + bomba.pressaoSucaoAtualBar - fluido.pressaoVaporBar) * 1e5)
         / (fluido.densidade * g);
     assert.ok(bomba.fluxoReal > 10, `A bomba precisa estar bombeando: ${bomba.fluxoReal}`);
+    return { engine, bomba, g, cargaVelocidadeM, cargaEstaticaM };
+}
+
+test('NPSHa padrao e o do DWSIM (Pump.vb): (P_abs,succao - Pvap)/(rho g), sem a carga de velocidade', () => {
+    const { bomba, cargaEstaticaM, cargaVelocidadeM } = montarBombaNpsha({ realista: false });
+    assert.ok(cargaVelocidadeM > 0.01, 'O cenario precisa ter v^2/2g relevante para o teste distinguir os modos');
+    assert.equal(bomba.npshCargaVelocidadeM, 0, 'Padrao: v^2/2g nao entra no NPSHa');
+    approx(bomba.npshDisponivelM, cargaEstaticaM, 1e-3, 'NPSHa estatico (m)');
+});
+
+test('NPSHa realista (opcao): carga estatica absoluta + v^2/2g na velocidade do cano de succao', () => {
+    const { engine, bomba, g, cargaVelocidadeM, cargaEstaticaM } = montarBombaNpsha({ realista: true });
+    const fluido = engine.hydraulicContext.getComponentFluid(bomba) || engine.fluidoOperante;
     approx(bomba.npshCargaVelocidadeM, cargaVelocidadeM, 1e-6 * cargaVelocidadeM, 'v^2/2g no cano de succao (m)');
-    approx(bomba.npshDisponivelM, cargaEstaticaM + cargaVelocidadeM, 1e-3, 'NPSHa (m)');
+    approx(bomba.npshDisponivelM, cargaEstaticaM + cargaVelocidadeM, 1e-3, 'NPSHa realista (m)');
 
     // Desligada com a simulação rodando: sem vazão, sobra só a parcela estática (nada de valor velho).
     bomba.grauAcionamento = 0;
@@ -599,6 +615,9 @@ test('tanque ideal (sem coluna nem perdas nos bocais) e passante como o vaso do 
     restoreFlowchartDocument(engine, translateDwsimToWorkspace(parseDwsimXml(xml)).workspace);
     const porTag = (tag) => engine.componentes.find((c) => c.tag === tag);
     const tanque = porTag('TANK-1');
+    // O importador agora entrega o tanque aberto (como no DWSIM dinâmico); este teste confere que o
+    // vaso fechado do GAAP também reproduz o tanque passante do DWSIM estacionário.
+    tanque.tipoTanque = 'fechado';
     // Sem o PID, a válvula fica nos 50% gravados, como no DWSIM estacionário.
     tanque.setSetpointAtivo(false);
     tanque.considerarColunaLiquido = false;
@@ -1541,7 +1560,9 @@ test('importador: TANK-1 do template sai sem perdas nos bocais e com a pre-carga
     });
     const montar = (tanqueReal) => {
         const engine = new SistemaSimulacao();
-        restoreFlowchartDocument(engine, translateDwsimToWorkspace(parseDwsimXml(xml)).workspace);
+        // Os números do TANK-1 são do DWSIM estacionário: o tanque entra como vaso fechado passante.
+        const { workspace } = translateDwsimToWorkspace(parseDwsimXml(xml), { modeloTanque: DWSIM_TANK_MODEL.PASSANTE });
+        restoreFlowchartDocument(engine, workspace);
         engine.setUsarTanqueReal(tanqueReal);
         engine.isRunning = true;
         for (let i = 0; i < 600; i += 1) engine.tickPipeline.advance(0.1);
@@ -1599,4 +1620,172 @@ test('oleo: editar so a densidade fora da temperatura de referencia nao desloca 
     assert.equal(editado.densidade, 900, 'ρ digitado vale na temperatura atual');
     approx(editado.viscosidadeDinamicaPaS, muAntes, 1e-12, 'μ não muda ao editar só ρ');
     assert.equal(editado.refTemperatura, 80);
+});
+
+// ---------------------------------------------------------------------------
+// Vazão que não trava com dt pequeno, fator de atrito do DWSIM, aquecimento da bomba, viscosidade da água
+// ---------------------------------------------------------------------------
+
+async function carregarPlantaDwsim(nomeArquivo) {
+    const buffer = fs.readFileSync(path.resolve('Testes/plantas dwsim', nomeArquivo));
+    const xml = await readDwsimFile({
+        arrayBuffer: async () => buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength)
+    });
+    const engine = new SistemaSimulacao();
+    restoreFlowchartDocument(engine, translateDwsimToWorkspace(parseDwsimXml(xml)).workspace);
+    engine.isRunning = true;
+    return engine;
+}
+
+test('vazao nao trava em zero com dt de 1/60 s: a memoria de inercia guarda a vazao sem truncar pelo EPSILON', async () => {
+    // Com dt pequeno o incremento por passo (dQ ~ dP·dt/inertância) fica abaixo do EPSILON_FLOW; truncar a vazão
+    // gravada em transientFlowLps a devolvia a zero a cada passo e a planta nunca partia.
+    const porDt = new Map();
+    for (const dt of [1 / 60, 0.05]) {
+        const engine = await carregarPlantaDwsim('entradaBombaTanqueValvulaSPsaidacompipes.dwxmz');
+        const trocador = engine.componentes.find((c) => c.tag === 'HX-1');
+        const passos = Math.round(20 / dt);
+        for (let i = 0; i < passos; i += 1) engine.tickPipeline.advance(dt);
+        porDt.set(dt, { q1: trocador.vazao1Lps, q2: trocador.vazao2Lps });
+    }
+    const fino = porDt.get(1 / 60);
+    const grosso = porDt.get(0.05);
+    assert.ok(fino.q1 > 0 && fino.q2 > 0, `As duas correntes do trocador escoam com dt = 1/60 s: ${fino.q1} e ${fino.q2}`);
+    assert.ok(grosso.q1 > 0 && grosso.q2 > 0, 'As duas correntes escoam com dt = 0,05 s');
+    approx(fino.q1, grosso.q1, 0.02 * grosso.q1, 'Corrente 1 do trocador: dt 1/60 s x 0,05 s');
+    approx(fino.q2, grosso.q2, 0.02 * grosso.q2, 'Corrente 2 do trocador: dt 1/60 s x 0,05 s');
+});
+
+// Fator de atrito do DWSIM (FlowPackageBaseClass.FrictionFactor), reescrito aqui de forma independente.
+function fatorAtritoDwsim(re, eD) {
+    if (re > 4000) {
+        const a1 = Math.log10(((eD ** 1.1096) / 2.8257) + ((5.8506 / re) ** 0.8961));
+        const b1 = -2 * Math.log10((eD / 3.7065) - ((5.0452 * a1) / re));
+        return (1 / b1) ** 2;
+    }
+    if (re < 2100) return 64 / re;
+    const a = (8 / re) ** 12;
+    const b = (2.457 * Math.log(1 / (((7 / re) ** 0.9) + ((0.27 * eD))))) ** 16;
+    const c = (37530 / re) ** 16;
+    return 8 * ((a + (1 / ((b + c) ** 1.5))) ** (1 / 12));
+}
+
+const RUGOSIDADES_RELATIVAS = [0, 1e-4, 1e-2, 0.05];
+
+test('fator de atrito: identico ao do DWSIM (64/Re, Churchill, Chen) fora das faixas de suavizacao', () => {
+    RUGOSIDADES_RELATIVAS.forEach((eD) => {
+        for (let re = 1000; re < 1e6; re *= 1.003) {
+            if ((re >= 2000 && re <= 2300) || (re >= 3500 && re <= 4500)) continue;
+            const esperado = fatorAtritoDwsim(re, eD);
+            const obtido = darcyFrictionFactor(re, eD);
+            assert.ok(
+                Math.abs(obtido - esperado) <= 1e-9 * esperado,
+                `Re ${re}, e/D ${eD}: esperado ${esperado}, obtido ${obtido}`
+            );
+        }
+    });
+    // As duas fórmulas turbulentas e a de transição estão expostas e coincidem com a referência.
+    approx(chenFrictionFactor(1e5, 1e-4), fatorAtritoDwsim(1e5, 1e-4), 1e-12, 'Chen em Re 1e5');
+    approx(churchillFrictionFactor(3000, 1e-4), fatorAtritoDwsim(3000, 1e-4), 1e-12, 'Churchill em Re 3000');
+});
+
+test('fator de atrito: continuo em toda a faixa (sem degraus nas fronteiras do DWSIM em Re 2100 e 4000)', () => {
+    RUGOSIDADES_RELATIVAS.forEach((eD) => {
+        let pior = 0;
+        for (let re = 1000; re < 1e6; re *= 1.0005) {
+            const delta = re * 1e-6;
+            const f = darcyFrictionFactor(re, eD);
+            const salto = Math.abs(darcyFrictionFactor(re + delta, eD) - darcyFrictionFactor(re - delta, eD)) / f;
+            pior = Math.max(pior, salto);
+            assert.ok(salto < 1e-3, `Descontinuidade em Re ${re}, e/D ${eD}: ${salto}`);
+        }
+        assert.ok(pior < 1e-3, `e/D ${eD}: pior salto relativo ${pior}`);
+    });
+    // O DWSIM tem degrau em 2100 e em 4000; aqui as duas fronteiras são suaves.
+    RUGOSIDADES_RELATIVAS.forEach((eD) => {
+        [2100, 4000].forEach((fronteira) => {
+            const lado = Math.abs(darcyFrictionFactor(fronteira + 0.01, eD) - darcyFrictionFactor(fronteira - 0.01, eD));
+            assert.ok(lado / darcyFrictionFactor(fronteira, eD) < 1e-5, `Fronteira ${fronteira}, e/D ${eD}`);
+        });
+    });
+    // O teto de 0,15 continua valendo no regime transicional/turbulento.
+    assert.ok(darcyFrictionFactor(5000, 0.2) <= 0.15);
+});
+
+test('fator de atrito: cano DN80 de 100 m perto de Re 2100 resolve em regime sem estourar as iteracoes do solver', () => {
+    const engine = createEngine();
+    const fonte = new FonteLogica('F-re2100', 'F-re2100', 0, 0);
+    const dreno = new DrenoLogico('D-re2100', 'D-re2100', 0, 0);
+    fonte.vazaoMaxima = 500;
+    dreno.pressaoSaidaBar = 0;
+    [fonte, dreno].forEach((c) => engine.add(c));
+    const cano = conectar(engine, fonte, dreno, { comprimentoM: 100, diameterM: 0.08 });
+
+    const reynoldsVistos = [];
+    // ΔP laminar em Re 2100 neste cano é ~1e-4 bar: varre a pressão da fonte pela faixa de transição.
+    for (let i = 0; i <= 80; i += 1) {
+        fonte.pressaoFonteBar = 3e-5 * ((1e-3 / 3e-5) ** (i / 80));
+        const antes = engine.getSolverMetrics().maxIterationsHit;
+        engine.resolveHydraulicNetwork(0);
+        const metricas = engine.getSolverMetrics();
+        assert.equal(metricas.maxIterationsHit, antes, `P = ${fonte.pressaoFonteBar} bar: solver nao pode estourar iteracoes`);
+        assert.ok(!metricas.lastDiagnostics.some((d) => d.code === 'global_not_converged'), 'Sem aviso de nao convergencia');
+        const estado = engine.getConnectionState(cano);
+        assert.ok(estado.flowLps > 0, `P = ${fonte.pressaoFonteBar} bar: tem vazao`);
+        reynoldsVistos.push(estado.reynolds);
+    }
+    assert.ok(reynoldsVistos.some((re) => re > 1900 && re < 2300), 'A varredura cruza a faixa Re 1900-2300');
+    assert.ok(reynoldsVistos.some((re) => re < 1900) && reynoldsVistos.some((re) => re > 2300), 'E sai dela dos dois lados');
+});
+
+test('bomba aquece o fluido como o DWSIM: h(T2) = h(T1) + dP/rho, com a entalpia sensivel da agua', () => {
+    // DWSIM (Pump.vb, modo curvas): H2 = H1 + potência·η/vazão mássica = H1 + ΔP/ρ (só a parte hidráulica).
+    [20, 60].forEach((temperaturaC) => {
+        const engine = createEngine();
+        const fonte = new FonteLogica(`F-aq-${temperaturaC}`, 'F', 0, 0);
+        const bomba = new BombaLogica(`P-aq-${temperaturaC}`, 'P', 0, 0);
+        const valvula = criarValvula(`V-aq-${temperaturaC}`, 30);
+        const dreno = new DrenoLogico(`D-aq-${temperaturaC}`, 'D', 0, 0);
+        fonte.pressaoFonteBar = 0.5;
+        fonte.vazaoMaxima = 500;
+        fonte.atualizarFluidoEntrada({ ...FLUID_PRESETS.agua, temperatura: temperaturaC }, { presetId: 'agua' });
+        bomba.vazaoNominal = 45;
+        bomba.pressaoMaxima = 5;
+        bomba.grauAcionamento = 100;
+        bomba.acionamentoEfetivo = 100;
+        [fonte, bomba, valvula, dreno].forEach((c) => engine.add(c));
+        const succao = conectar(engine, fonte, bomba, TUBO_DESPREZIVEL);
+        const descarga = conectar(engine, bomba, valvula, TUBO_DESPREZIVEL);
+        conectar(engine, valvula, dreno, TUBO_DESPREZIVEL);
+
+        simular(engine, 30);
+
+        const deltaPBar = bomba.pressaoDescargaAtualBar - bomba.pressaoSucaoAtualBar;
+        assert.ok(bomba.fluxoReal > 5 && deltaPBar > 2, `Bomba em operacao (Q ${bomba.fluxoReal}, dP ${deltaPBar})`);
+        const fluidoEntrada = engine.getConnectionState(succao).fluid;
+        const fluidoSaida = engine.getConnectionState(descarga).fluid;
+        approx(fluidoEntrada.temperatura, temperaturaC, 1e-9, 'A sucao chega na temperatura da fonte');
+
+        const cp = calculateMeanSpecificHeat(fluidoEntrada, temperaturaC, temperaturaC + 0.1);
+        const esperadoK = (deltaPBar * 1e5) / (fluidoEntrada.densidade * cp);
+        const obtidoK = fluidoSaida.temperatura - temperaturaC;
+        assert.ok(esperadoK > 0.05 && esperadoK < 0.2, `Ordem de grandeza ~0,024 K/bar: ${esperadoK} K`);
+        approx(obtidoK, esperadoK, 0.01 * esperadoK, `Aquecimento da bomba a ${temperaturaC} C (K)`);
+        // A válvula e o dreno a jusante seguem com o fluido já aquecido, sem aquecimento extra.
+        approx(engine.getConnectionState(engine.conexoes[2]).fluid.temperatura, fluidoSaida.temperatura, 1e-9, 'Jusante mantem T');
+    });
+});
+
+test('viscosidade da agua: erro <= 0,5% contra a IAPWS de 0 a 100 C e ancorada em 0,89 mPa.s a 25 C', () => {
+    // mPa·s a 1 atm (100 °C: líquido saturado), valores IAPWS.
+    const iapws = [[0, 1.7914], [20, 1.0016], [40, 0.6527], [60, 0.4665], [80, 0.3543], [100, 0.2818]];
+    const agua25 = createFluidoFromProperties({ ...FLUID_PRESETS.agua });
+    approx(agua25.viscosidadeDinamicaPaS * 1000, 0.89, 1e-9, 'Ancora a 25 C');
+    iapws.forEach(([temperaturaC, muMPaS]) => {
+        const agua = createFluidoFromProperties({ ...FLUID_PRESETS.agua });
+        updateFluidoProperties(agua, { temperatura: temperaturaC });
+        const erro = ((agua.viscosidadeDinamicaPaS * 1000) / muMPaS) - 1;
+        assert.ok(Math.abs(erro) <= 0.005, `mu a ${temperaturaC} C: ${agua.viscosidadeDinamicaPaS * 1000} x ${muMPaS} (${(erro * 100).toFixed(2)}%)`);
+    });
+    // O óleo (Walther, ISO VG 32) tem teste próprio: "presets de oleo ISO VG 32 e etilenoglicol 30%...".
 });

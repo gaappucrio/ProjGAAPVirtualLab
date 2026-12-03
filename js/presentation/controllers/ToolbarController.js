@@ -222,6 +222,8 @@ export function setupToolbar({ engine, onClearCanvas, onTopologyVisualChange, on
     // Toggles de modelo físico (aba Avançado do painel sem seleção, re-renderizado a cada mudança de
     // configuração): delegação no document porque os inputs são recriados. Desligados = padrão do DWSIM.
     const physicalModelToggleHandlers = {
+        'toggle-npsha-realista': (checked) => engine.setUsarNpshaRealista(checked),
+        'toggle-atuador-bancada': (checked) => engine.setUsarAtuadorBancadaReal(checked),
         'toggle-tanque-real': (checked) => engine.setUsarTanqueReal(checked)
     };
     const handlePhysicalModelToggle = (event) => {

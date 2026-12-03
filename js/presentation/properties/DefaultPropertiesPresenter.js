@@ -49,6 +49,18 @@ export function renderDefaultProperties({
 
     const advancedContent = `
         ${renderPhysicalModelToggle({
+            id: 'toggle-npsha-realista',
+            checked: engine.usarNpshaRealista === true,
+            label: t('toolbar.npshaRealistic'),
+            title: t('toolbar.npshaRealisticTitle')
+        })}
+        ${renderPhysicalModelToggle({
+            id: 'toggle-atuador-bancada',
+            checked: engine.usarAtuadorBancadaReal === true,
+            label: t('toolbar.benchActuator'),
+            title: t('toolbar.benchActuatorTitle')
+        })}
+        ${renderPhysicalModelToggle({
             id: 'toggle-tanque-real',
             checked: engine.usarTanqueReal === true,
             label: t('toolbar.realTank'),
@@ -72,4 +84,3 @@ export function renderDefaultProperties({
         engine.velocidade = parseFloat(val);
     });
 }
-

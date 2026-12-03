@@ -21,56 +21,77 @@ function getSelectedDragElements(fallbackElement) {
     return [fallbackElement];
 }
 
+// Estado unico de arraste: os listeners de mousemove/mouseup sao registrados uma
+// unica vez no document, evitando acumulo a cada componente criado (undo/importar).
+const dragState = {
+    isDragging: false,
+    startX: 0,
+    startY: 0,
+    dragTargets: [],
+    undoRecorded: false,
+    undoManager: null
+};
+let globalDragListenersInstalled = false;
+
+function handleGlobalMouseMove(e) {
+    if (!dragState.isDragging) return;
+
+    if (!dragState.undoRecorded) {
+        dragState.undoManager?.record('move-components');
+        dragState.undoRecorded = true;
+    }
+
+    dragState.dragTargets.forEach((target) => {
+        const newX = target.initX + (e.clientX - dragState.startX) / camera.scale;
+        const newY = target.initY + (e.clientY - dragState.startY) / camera.scale;
+        const snappedX = Math.round(newX / GRID_SIZE) * GRID_SIZE;
+        const snappedY = Math.round(newY / GRID_SIZE) * GRID_SIZE;
+
+        target.element.style.left = `${snappedX}px`;
+        target.element.style.top = `${snappedY}px`;
+        target.element.logica.x = snappedX;
+        target.element.logica.y = snappedY;
+        target.element.logica.notify(ComponentEventPayloads.positionUpdate());
+    });
+
+    updateAllPipes();
+}
+
+function handleGlobalMouseUp() {
+    if (!dragState.isDragging) return;
+    dragState.isDragging = false;
+    dragState.dragTargets.forEach((target) => {
+        target.element.logica.x = parseInt(target.element.style.left);
+        target.element.logica.y = parseInt(target.element.style.top);
+        target.element.logica.notify(ComponentEventPayloads.positionUpdate());
+    });
+    dragState.dragTargets = [];
+    dragState.undoRecorded = false;
+    dragState.undoManager = null;
+    updateAllPipes();
+}
+
+function ensureGlobalDragListeners() {
+    if (globalDragListenersInstalled) return;
+    document.addEventListener('mousemove', handleGlobalMouseMove);
+    document.addEventListener('mouseup', handleGlobalMouseUp);
+    globalDragListenersInstalled = true;
+}
+
 export function makeComponentDraggable(element, { undoManager } = {}) {
-    let isDragging = false, startX, startY, dragTargets = [], undoRecorded = false;
+    ensureGlobalDragListeners();
     element.addEventListener('mousedown', e => {
         if (e.target.classList.contains('port-node')) return;
-        isDragging = true;
-        startX = e.clientX;
-        startY = e.clientY;
-        dragTargets = getSelectedDragElements(element).map((targetElement) => ({
+        dragState.isDragging = true;
+        dragState.startX = e.clientX;
+        dragState.startY = e.clientY;
+        dragState.undoManager = undoManager;
+        dragState.undoRecorded = false;
+        dragState.dragTargets = getSelectedDragElements(element).map((targetElement) => ({
             element: targetElement,
             initX: parseInt(targetElement.style.left),
             initY: parseInt(targetElement.style.top)
         }));
-    });
-
-    document.addEventListener('mousemove', e => {
-        if (!isDragging) return;
-
-        if (!undoRecorded) {
-            undoManager?.record('move-components');
-            undoRecorded = true;
-        }
-
-        dragTargets.forEach((target) => {
-            const newX = target.initX + (e.clientX - startX) / camera.scale;
-            const newY = target.initY + (e.clientY - startY) / camera.scale;
-            const snappedX = Math.round(newX / GRID_SIZE) * GRID_SIZE;
-            const snappedY = Math.round(newY / GRID_SIZE) * GRID_SIZE;
-
-            target.element.style.left = `${snappedX}px`;
-            target.element.style.top = `${snappedY}px`;
-            target.element.logica.x = snappedX;
-            target.element.logica.y = snappedY;
-            target.element.logica.notify(ComponentEventPayloads.positionUpdate());
-        });
-
-        updateAllPipes();
-    });
-
-    document.addEventListener('mouseup', () => {
-        if (isDragging) {
-            isDragging = false;
-            dragTargets.forEach((target) => {
-                target.element.logica.x = parseInt(target.element.style.left);
-                target.element.logica.y = parseInt(target.element.style.top);
-                target.element.logica.notify(ComponentEventPayloads.positionUpdate());
-            });
-            dragTargets = [];
-            undoRecorded = false;
-            updateAllPipes();
-        }
     });
 }
 

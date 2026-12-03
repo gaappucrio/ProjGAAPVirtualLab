@@ -59,7 +59,8 @@ const CLONEABLE_PROPERTIES_BY_TYPE = {
         'perfilCaracteristica',
         'tipoCaracteristica',
         'rangeabilidade',
-        'tempoCursoSegundos'
+        'tempoCursoSegundos',
+        'atrasoAtuadorS'
     ],
     tank: [
         'capacidadeMaxima',
@@ -87,6 +88,8 @@ const CLONEABLE_PROPERTIES_BY_TYPE = {
         'areaM2',
         'uaWPorK',
         'perdaLocalK',
+        'perdaLocal2K',
+        'fatorF',
         'efetividadeMaxima',
         'volumeInternoL',
         'tipoPerfilGrafico'
@@ -150,13 +153,18 @@ export function createComponentClipboardSnapshot(component) {
         properties[key] = cloneSnapshotValue(component[key]);
     });
 
-    return {
+    const snapshot = {
         type,
         tag: component.tag,
         x: Number(component.x) || 0,
         y: Number(component.y) || 0,
         properties
     };
+    // Estado do PI de nível: sem ele, restaurar (arquivo, desfazer, colar) zera a integral e a válvula salta.
+    if (type === 'tank' && typeof component.getEstadoControleNivel === 'function') {
+        snapshot.estadoControleNivel = cloneSnapshotValue(component.getEstadoControleNivel());
+    }
+    return snapshot;
 }
 
 function createConnectionClipboardSnapshot(connection) {
@@ -214,6 +222,14 @@ export function applyComponentClipboardSnapshot(snapshot, component, { tag } = {
         if (!('considerarPerdasBocais' in properties)) component.considerarPerdasBocais = true;
         // Arquivos anteriores à PSV (2026-11-11) não tinham alívio: o vaso fechado ia até a trava.
         if (!('pressaoAlivioBar' in properties)) component.pressaoAlivioBar = null;
+        // Campo ausente (arquivo antigo) ou inválido: PI zerado, como antes de o estado ser gravado.
+        component.setEstadoControleNivel?.(snapshot.estadoControleNivel);
+    }
+
+    // Arquivos anteriores ao K por lado só tinham perdaLocalK, que valia para as duas correntes.
+    if (snapshot.type === 'heat_exchanger') {
+        const properties = snapshot.properties || {};
+        if (!('perdaLocal2K' in properties) && 'perdaLocalK' in properties) component.perdaLocal2K = component.perdaLocalK;
     }
 
     if (tag !== undefined) component.tag = tag;
@@ -264,7 +280,8 @@ export function syncComponentVisualState(component) {
             perfilCaracteristica: component.perfilCaracteristica,
             tipoCaracteristica: component.tipoCaracteristica,
             rangeabilidade: component.rangeabilidade,
-            tempoCursoSegundos: component.tempoCursoSegundos
+            tempoCursoSegundos: component.tempoCursoSegundos,
+            atrasoAtuadorS: component.atrasoAtuadorS
         }));
         return;
     }

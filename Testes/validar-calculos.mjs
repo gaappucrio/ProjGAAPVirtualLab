@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import test from 'node:test';
 
 import { FLUID_PRESETS, SistemaSimulacao } from '../js/application/engine/SimulationEngine.js';
@@ -597,8 +598,12 @@ test('diâmetro sugerido usa vazão de projeto estável ao aplicar repetidas vez
     approx(updatedSuggestion, diameterFromFlowVelocity(14, 2), 1e-12, 'Diâmetro sugerido deve refletir a nova vazão de projeto');
 });
 
+// Atuador padrão (DWSIM) é instantâneo; os testes de rampa ligam o modo "atuador de bancada real".
+const CONTEXTO_ATUADOR_BANCADA = () => ({ isRunning: true, usarAtuadorBancadaReal: true });
+
 test('tempo de curso e rampa aceitam zero e respeitam a escala configurada', () => {
     const valvula = new ValvulaLogica('V-01', 'V-01', 0, 0);
+    valvula.setSimulationContextProvider(CONTEXTO_ATUADOR_BANCADA);
     valvula.aberturaEfetiva = 0;
     valvula.grauAbertura = 100;
     valvula.tempoCursoSegundos = 10;
@@ -620,6 +625,7 @@ test('tempo de curso e rampa aceitam zero e respeitam a escala configurada', () 
     approx(valvula.aberturaEfetiva, 0, 1e-9, 'Tempo de curso zero da válvula');
 
     const bomba = new BombaLogica('B-01', 'B-01', 0, 0);
+    bomba.setSimulationContextProvider(CONTEXTO_ATUADOR_BANCADA);
     bomba.acionamentoEfetivo = 0;
     bomba.grauAcionamento = 100;
     bomba.tempoRampaSegundos = 4;
@@ -706,7 +712,8 @@ test('valvula aberta com K zero aplica apenas a perda física do Cv', () => {
 
     const parametros = valvula.getParametrosHidraulicos();
 
-    approx(parametros.localLossCoeff, 1.401885259766867, 1e-12, 'Perda local deve vir apenas do Cv efetivo');
+    // Convenção do DWSIM: Kv = Cv/1,16 e SG = ρ/1000 (Valve.vb).
+    approx(parametros.localLossCoeff, 1.409972586742511, 1e-12, 'Perda local deve vir apenas do Cv efetivo');
     assert.ok(parametros.localLossCoeff > 1, 'Cv 250 deve representar uma restrição física finita');
 
     valvula.setCoeficienteVazao(800);
@@ -883,6 +890,7 @@ test('diagnostico da valvula fica silencioso quando a abertura alta vem do set p
 
 test('perfis da válvula aplicam propriedades e modo personalizado libera edição fina', () => {
     const valvula = new ValvulaLogica('V-03', 'V-03', 0, 0);
+    valvula.setSimulationContextProvider(CONTEXTO_ATUADOR_BANCADA);
     const perfilRapido = VALVE_PROFILE_DEFINITIONS.quick_opening;
 
     assert.equal(valvula.aplicarPerfilCaracteristica('quick_opening'), true);
@@ -1353,6 +1361,8 @@ test('diagnóstico de saturação ajusta a vazão máxima da fonte quando não h
 test('controle de nivel fecha entrada e saida dentro da banda do set point', () => {
     const engine = createEngine();
     engine.isRunning = true;
+    // O teste verifica comando x abertura efetiva (rampa); no atuador padrão do DWSIM os dois coincidem.
+    engine.usarAtuadorBancadaReal = true;
 
     const fonte = new FonteLogica('F-DB', 'Entrada-DB', 0, 0);
     const valvulaEntrada = new ValvulaLogica('VE-DB', 'Valvula-Entrada-DB', 80, 0);
@@ -2229,4 +2239,73 @@ test('refinamentos fisicos: curvas da bomba em rotacao parcial, preservacao de r
     approx(src.snapshot.properties.fluidoEntrada.densidade, 860, 1e-6);
     approx(src.snapshot.properties.fluidoEntrada.viscosidadeDinamicaPaS, 0.035, 1e-6);
     approx(src.snapshot.properties.fluidoEntrada.calorEspecificoJkgK, 2000, 1e-6);
+});
+
+test('K da válvula é cobrado na área do cano: a perda do K independe da abertura', () => {
+    const valvula = new ValvulaLogica('V-K', 'V-K', 0, 0);
+    valvula.aplicarPerfilCaracteristica('custom');
+    valvula.setTipoCaracteristica('linear');
+    valvula.setCoeficienteVazao(800);
+    valvula.setCoeficientePerda(5);
+    const rho = 998;
+    const vazaoLps = 4;
+    const areaCano = valvula.getAreaConexaoM2();
+
+    [0.2, 0.5, 1].forEach((abertura) => {
+        const parametros = valvula.getParametrosHidraulicos(abertura);
+        const kNaAreaEstrangulada = parametros.localLossCoeff - parametros.lossFromCv - parametros.appliedThrottlingLoss;
+        const perdaDoK = pressureLossFromFlow(vazaoLps, parametros.hydraulicAreaM2, rho, kNaAreaEstrangulada);
+        const perdaEsperada = pressureLossFromFlow(vazaoLps, areaCano, rho, 5);
+        approx(perdaDoK, perdaEsperada, perdaEsperada * 1e-9, `Perda do K = 5·ρv²/2 no cano a ${abertura * 100}% de abertura`);
+    });
+    // Aberta por completo a área estrangulada é a do cano: K inalterado.
+    const aberta = valvula.getParametrosHidraulicos(1);
+    approx(aberta.localLossCoeff - aberta.lossFromCv, 5, 1e-9, 'K inalterado com a válvula 100% aberta');
+});
+
+test('trocador: fator F da LMTD reduz o calor trocado e F = 1 não muda nada', () => {
+    const fluido = { nome: 'Fluido de teste', temperatura: 20, densidade: 1000, calorEspecificoJkgK: 4182 };
+    const criar = () => {
+        const trocador = new TrocadorCalorLogico('HX-F', 'HX-F', 0, 0);
+        trocador.uaWPorK = 4182;
+        trocador.temperaturaServicoC = 80;
+        return trocador;
+    };
+
+    const padrao = criar();
+    assert.equal(padrao.fatorF, 1, 'F nasce em 1');
+    const base = padrao.calcularTrocaTermicaGlobal(fluido, 1, null, 0);
+    approx(base.ef, 1 - Math.exp(-1), 1e-12, 'F = 1 mantém a efetividade NTU de antes');
+    approx(base.ft, 1, 1e-12, 'FT exibido = 1');
+
+    const reduzido = criar();
+    reduzido.setFatorF(0.6);
+    const comF = reduzido.calcularTrocaTermicaGlobal(fluido, 1, null, 0);
+    approx(comF.ef, 1 - Math.exp(-0.6), 1e-12, 'ε-NTU usa UA·F');
+    assert.ok(comF.duty < base.duty, 'F < 1 reduz o calor trocado');
+    approx(comF.ft, 0.6, 1e-12, 'FT exibido propaga o F');
+    approx(comF.duty, reduzido.uaWPorK * 0.6 * comF.lmtd, 1e-6, 'Q = UA·F·LMTD');
+
+    reduzido.setFatorF(5);
+    approx(reduzido.fatorF, 1, 1e-12, 'F é limitado a 1');
+    reduzido.fatorF = 0;
+    approx(reduzido.getFatorF(), 1, 1e-12, 'F inválido gravado em arquivo volta a 1');
+});
+
+test('trocador: K por corrente alimenta getParametrosHidraulicos(streamId)', () => {
+    const trocador = new TrocadorCalorLogico('HX-K', 'HX-K', 0, 0);
+    trocador.perdaLocalK = 3;
+    assert.equal(trocador.perdaLocal2K, 0, 'K da corrente 2 nasce no mesmo padrão de antes');
+    trocador.setPerdaLocal2(7);
+    approx(trocador.getParametrosHidraulicos().localLossCoeff, 3, 1e-12, 'corrente 1 usa perdaLocalK');
+    approx(trocador.getParametrosHidraulicos(1).localLossCoeff, 3, 1e-12);
+    approx(trocador.getParametrosHidraulicos(2).localLossCoeff, 7, 1e-12, 'corrente 2 usa perdaLocal2K');
+});
+
+test('modelo físico: toggles têm textos em português e inglês', () => {
+    // setLanguage dispara os painéis já registrados (exigem DOM); confere direto no dicionário, um bloco por idioma.
+    const fonte = fs.readFileSync(new URL('../js/presentation/i18n/LanguageManager.js', import.meta.url), 'utf8');
+    ['physicalModel', 'npshaRealistic', 'npshaRealisticTitle', 'benchActuator', 'benchActuatorTitle'].forEach((chave) => {
+        assert.equal(fonte.split(`            ${chave}: '`).length - 1, 2, `chave toolbar.${chave} existe em pt e en`);
+    });
 });

@@ -2,7 +2,32 @@ import { ENGINE_EVENTS } from '../../application/events/EventTypes.js';
 import { analyzeHydraulicNetwork } from '../../domain/services/HydraulicNetworkAnalyzer.js';
 import { subscribeLanguageChanges, t } from '../i18n/LanguageManager.js';
 
-export function buildNetworkDiagnosticState(analysis) {
+// Diagnósticos do solver (metrics.lastDiagnostics) que o usuário precisa ver: sem o banner, só o console de
+// debug os mostrava. Mensagens literais em pt-BR, como as demais deste arquivo.
+const SOLVER_DIAGNOSTIC_MESSAGES = Object.freeze({
+    global_not_converged: () => 'Solver hidráulico não convergiu neste passo: a última estimativa foi mantida.',
+    global_status_not_settled: () => 'Solver hidráulico: retenções e tetos de vazão não assentaram; o resultado é aproximado.',
+    pump_beyond_curve: (tags) => `Bomba além do fim da curva${tags}: ela não soma carga, dissipa como uma resistência.`,
+    global_below_vapor_pressure: (tags) => `Pressão abaixo da pressão de vapor${tags}: haveria cavitação ou separação de coluna.`
+});
+
+// Uma mensagem por código (os componentes de ocorrências repetidas se juntam), na ordem de chegada.
+export function describeSolverDiagnostics(diagnostics = []) {
+    const byCode = new Map();
+    (diagnostics || []).forEach((diagnostic) => {
+        if (!SOLVER_DIAGNOSTIC_MESSAGES[diagnostic?.code]) return;
+        if (!byCode.has(diagnostic.code)) byCode.set(diagnostic.code, []);
+        (diagnostic.componentTags || []).forEach((tag) => {
+            if (!byCode.get(diagnostic.code).includes(tag)) byCode.get(diagnostic.code).push(tag);
+        });
+    });
+    return [...byCode.entries()].map(([code, tags]) => ({
+        code,
+        message: SOLVER_DIAGNOSTIC_MESSAGES[code](tags.length > 0 ? ` em ${tags.join(', ')}` : '')
+    }));
+}
+
+function buildTopologyDiagnosticState(analysis) {
     if (!analysis?.hasDirectedCycle) {
         return {
             visible: false,
@@ -40,8 +65,21 @@ export function buildNetworkDiagnosticState(analysis) {
     };
 }
 
-function messageForState(state) {
-    if (!state.visible) return '';
+// Topologia (malhas fechadas) mais os diagnósticos do solver; o banner aparece se houver qualquer um.
+export function buildNetworkDiagnosticState(analysis, solverDiagnostics = []) {
+    const topology = buildTopologyDiagnosticState(analysis);
+    const solverMessages = describeSolverDiagnostics(solverDiagnostics);
+    if (solverMessages.length === 0) return { ...topology, topologyVisible: topology.visible };
+    return {
+        ...topology,
+        topologyVisible: topology.visible,
+        visible: true,
+        severity: 'warning',
+        solverMessages
+    };
+}
+
+function topologyMessageForState(state) {
     if (state.code === 'floating_passive_closed_loop') {
         return t('networkDiagnostics.floatingPassive', { count: state.floatingCount });
     }
@@ -49,6 +87,14 @@ function messageForState(state) {
         return t('networkDiagnostics.floatingActive', { count: state.activePumpFloatingCount });
     }
     return t('networkDiagnostics.closedLoop', { count: state.cyclicIslandCount });
+}
+
+function messageForState(state) {
+    if (!state.visible) return '';
+    const parts = [];
+    if (state.topologyVisible) parts.push(topologyMessageForState(state));
+    (state.solverMessages || []).forEach((entry) => parts.push(entry.message));
+    return parts.join(' • ');
 }
 
 export function setupNetworkDiagnosticsController({ engine } = {}) {
@@ -62,12 +108,13 @@ export function setupNetworkDiagnosticsController({ engine } = {}) {
             componentes: engine.componentes,
             conexoes: engine.conexoes
         });
-        const state = buildNetworkDiagnosticState(analysis);
+        const state = buildNetworkDiagnosticState(analysis, engine.getSolverMetrics?.().lastDiagnostics);
 
         banner.hidden = !state.visible;
         banner.style.display = state.visible ? 'block' : 'none';
         banner.dataset.severity = state.severity;
-        banner.textContent = messageForState(state);
+        const message = messageForState(state);
+        if (banner.textContent !== message) banner.textContent = message;
     };
 
     const unsubscribeEngine = engine.subscribe((event) => {

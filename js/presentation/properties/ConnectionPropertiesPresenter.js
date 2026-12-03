@@ -23,8 +23,10 @@ import {
     displayStep,
     displayUnitValue,
     formatResidenceTime,
+    isIdealPipe,
     rawBaseValue
 } from './PropertyValueFormatters.js';
+import { VALIDATION_LIMITS } from '../validation/ValidationLimits.js';
 import { bind, setValue } from './PropertyDomAdapter.js';
 import { bindUnitControls, renderUnitControls } from './PropertyUnitsPresenter.js';
 import { resolvePipePressureProfile } from '../monitoring/PipePressureProfile.js';
@@ -81,7 +83,16 @@ export function renderConnectionProperties({
         </div>
         <div class="prop-group">
             <label title="${TOOLTIPS.conexao.diametro}">Diâmetro Interno (${getUnitSymbol('length')})</label>
-            <input type="number" id="input-pipe-diameter" title="${TOOLTIPS.conexao.diametro}" value="${displayEditableUnitValue('length', connection.diameterM, 4)}" step="${displayStep('length', 0.005)}" min="${displayBound('length', 0.01)}" max="${displayBound('length', 0.3)}">
+            <input type="number" id="input-pipe-diameter" title="${TOOLTIPS.conexao.diametro}" value="${displayEditableUnitValue('length', connection.diameterM, 4)}" step="${displayStep('length', 0.005)}" min="${displayBound('length', VALIDATION_LIMITS.pipeDiameterM.min)}" max="${displayBound('length', VALIDATION_LIMITS.pipeDiameterM.max)}">
+        </div>
+        <div class="prop-group">
+            <label title="${TOOLTIPS.conexao.comprimento}">Comprimento (${getUnitSymbol('length')})</label>
+            <input type="number" id="input-pipe-length" title="${TOOLTIPS.conexao.comprimento}" value="${displayEditableUnitValue('length', connection.comprimentoM || 0, 4)}" step="${displayStep('length', 0.1)}" min="${displayBound('length', VALIDATION_LIMITS.pipeLengthM.min)}" max="${displayBound('length', VALIDATION_LIMITS.pipeLengthM.max)}">
+            <p id="pipe-ideal-notice" class="prop-hint" style="margin:6px 0 0; font-size:11px; color:#7f8c8d;" ${isIdealPipe(connection) ? '' : 'hidden'}>Cano ideal (L = 0 m): sem perda por atrito</p>
+        </div>
+        <div class="prop-group">
+            ${makeUnitLabel('Desnível Δz', 'length', TOOLTIPS.conexao.desnivel)}
+            <input type="text" id="disp-pipe-elevation" title="${TOOLTIPS.conexao.desnivel}" value="${displayUnitValue('length', geometry.headGainM || 0, 2)}" disabled>
         </div>
         <div class="prop-group">
             <label title="${TOOLTIPS.conexao.vazaoAtual}">Vazão Atual (${getUnitSymbol('flow')})</label>
@@ -127,10 +138,6 @@ export function renderConnectionProperties({
         <div class="prop-group">
             <label title="${TOOLTIPS.conexao.vazaoAlvo}">Vazão transitória alvo (${getUnitSymbol('flow')})</label>
             <input type="text" id="disp-pipe-target-flow" title="${TOOLTIPS.conexao.vazaoAlvo}" value="${displayUnitValue('flow', state.targetFlowLps, 2)}" disabled>
-        </div>
-        <div class="prop-group">
-            <label title="${TOOLTIPS.conexao.comprimento}">Comprimento (${getUnitSymbol('length')})</label>
-            <input type="number" id="input-pipe-length" title="${TOOLTIPS.conexao.comprimento}" value="${displayEditableUnitValue('length', connection.comprimentoM || 0, 4)}" step="${displayStep('length', 0.1)}" min="${displayBound('length', 0)}" max="${displayBound('length', 500)}">
         </div>
         <div class="prop-group">
             <label title="${TOOLTIPS.conexao.rugosidade}">Rugosidade Absoluta (${getUnitSymbol('length')})</label>
@@ -208,7 +215,7 @@ export function renderConnectionProperties({
     bind('input-pipe-diameter', 'change', (event) => {
         validatePipeInput(
             event.target,
-            (value, name) => InputValidator.validateNumber(lengthInputValue(value), 0.01, 0.3, name),
+            (value, name) => InputValidator.validateNumber(lengthInputValue(value), VALIDATION_LIMITS.pipeDiameterM.min, VALIDATION_LIMITS.pipeDiameterM.max, name, 'length'),
             'Diâmetro',
             (value) => { connection.diameterM = value; }
         );
@@ -217,7 +224,7 @@ export function renderConnectionProperties({
     bind('input-pipe-length', 'change', (event) => {
         validatePipeInput(
             event.target,
-            (value, name) => InputValidator.validateNumber(lengthInputValue(value), 0, 500, name),
+            (value, name) => InputValidator.validateNumber(lengthInputValue(value), VALIDATION_LIMITS.pipeLengthM.min, VALIDATION_LIMITS.pipeLengthM.max, name, 'length'),
             'Comprimento',
             (value) => { connection.comprimentoM = value; }
         );
@@ -226,7 +233,7 @@ export function renderConnectionProperties({
     bind('input-pipe-roughness', 'change', (event) => {
         validatePipeInput(
             event.target,
-            (value, name) => InputValidator.validateNumber(lengthInputValue(value), 0, 0.005, name),
+            (value, name) => InputValidator.validateNumber(lengthInputValue(value), 0, 0.005, name, 'length'),
             'Rugosidade',
             (value) => { connection.roughnessMm = value * 1000; }
         );
@@ -257,7 +264,7 @@ export function renderConnectionProperties({
 
     bind('input-pipe-design-flow', 'change', (event) => {
         const baseFlowLps = rawBaseValue('flow', event.target.value, NaN);
-        const result = InputValidator.validateNumber(baseFlowLps, 0, MAX_NETWORK_FLOW_LPS, 'Vazão de referência');
+        const result = InputValidator.validateNumber(baseFlowLps, 0, MAX_NETWORK_FLOW_LPS, 'Vazão de referência', 'flow');
         if (!result.valid) {
             showInputError(event.target, result.error);
             return;

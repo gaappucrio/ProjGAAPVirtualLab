@@ -17,6 +17,7 @@ import {
 import { renderDefaultProperties as renderDefaultPropertiesPresenter } from '../properties/DefaultPropertiesPresenter.js';
 import { updatePropertyPanelValues } from '../properties/PropertyLiveUpdater.js';
 import { setPresentationEngine } from '../context/PresentationEngineContext.js';
+import { setDisplayAtmosphericPressureBar } from '../units/DisplayUnits.js';
 
 const propertyPanelContext = createPropertyPanelContextStore({
     getContentElement: () => document.getElementById('prop-content'),
@@ -54,6 +55,8 @@ function restorePropertyPanelContextState(contextKey, { onAfterRestore } = {}) {
 export function setupPropertyPanelController({ engine, monitorController } = {}) {
     propertyPanelEngine = engine;
     setPresentationEngine(engine);
+    // As unidades "abs" somam a Patm do fluido operante (1,01325 bar no padrão).
+    setDisplayAtmosphericPressureBar(engine?.fluidoOperante?.pressaoAtmosfericaBar);
 
     function renderDefaultProperties() {
         renderDefaultPropertiesPresenter({

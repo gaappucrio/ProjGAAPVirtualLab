@@ -16,7 +16,10 @@
 //        - DWSIM MaterialStream sem downstream   -> GAAP Dreno (sink)
 //        - DWSIM Pipe (PipeSegment)              -> parâmetros do Cano GAAP
 //                                                   (diâmetro, comprimento, rugosidade)
-//        - Demais tipos (EnergyStream, PIDController, LevelGauge, etc.) são ignorados.
+//        - PIDController + LevelGauge               -> controle de nível do Tanque GAAP
+//        - Demais tipos (Mixer, Splitter, ReliefValve, etc.) não têm equivalente: ficam em
+//          stats.skipped/skippedTypes e, se estiverem no meio de um caminho, geram aviso
+//          de topologia simplificada em stats.warnings.
 //   5. Monta um workspace snapshot compatível com restoreWorkspaceSnapshot().
 
 import {
@@ -32,6 +35,11 @@ import {
 } from '../../domain/units/HydraulicUnits.js';
 import { createFluidoFromProperties } from '../../domain/components/Fluido.js';
 import { normalizarAberturaPercentual } from '../../domain/components/ValvulaLogica.js';
+import { TIPO_TANQUE_ATMOSFERICO, TIPO_TANQUE_FECHADO } from '../../domain/components/TanqueLogico.js';
+
+// Como o tanque do DWSIM vira no GAAP: atmosférico (DWSIM dinâmico, Tank.vb) ou vaso fechado passante
+// (DWSIM estacionário, P entrada = P saída; exige o toggle "Tanque real" desligado para ficar passante).
+export const DWSIM_TANK_MODEL = Object.freeze({ ATMOSFERICO: 'atmosferico', PASSANTE: 'passante' });
 
 // ----- Conversões de unidade DWSIM -> GAAP -----
 const PA_TO_BAR = 1e-5;
@@ -39,7 +47,9 @@ const M3S_TO_LPS = 1000;
 const M3_TO_L = 1000;
 const M_TO_MM = 1000;
 const INCH_TO_M = 0.0254;
-const KV_PER_CV = 0.8649786130809; // 1 Cv = 1.156 Kv  -> Kv = Cv * 0.865
+// Valve.vb: "Cv = 1.16 Kv; Kv = Cv / 1.16". O importador usa o mesmo fator do DWSIM (o componente
+// ValvulaLogica converte com 0,865, diferença de 0,35%).
+const KV_PER_CV = 1 / 1.16;
 
 // O DWSIM grava pressões de corrente em Pa ABSOLUTOS; o GAAP trabalha em bar manométrico.
 function absolutePaToGaugeBar(pressurePa) {
@@ -133,6 +143,33 @@ function resolveDwsimComponentType(objectType, simType = '') {
 
 const SOURCE_COMPONENT_TYPE = 'source';
 const SINK_COMPONENT_TYPE = 'sink';
+
+// Objetos gráficos do DWSIM que não viram componente GAAP e não merecem aviso: as correntes e
+// os canos são traduzidos por outro caminho (fonte/dreno e conexões), o PID e o medidor de nível
+// são lidos pelo tanque, e as anotações de desenho não têm efeito hidráulico.
+const DWSIM_SILENT_OBJECT_TYPES = new Set([
+    'materialstream', 'energystream', 'pipe', 'controllerpid', 'pidcontroller', 'levelgauge'
+]);
+
+function isSilentDwsimObjectType(objectType) {
+    const norm = String(objectType || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+    if (DWSIM_SILENT_OBJECT_TYPES.has(norm)) return true;
+    return /^go[a-z]*(text|table|chart|image|picture|shape|rectangle|button)/.test(norm)
+        || /^(text|table|chart|image|picture|shape|rectangle|mastertable|spectable|floatingtable)/.test(norm);
+}
+
+// ----- Relatório da importação (avisos e padrões usados) -----
+// Cada função de parâmetros recebe um `report` (já com o rótulo do componente) para registrar
+// o que não pôde ser traduzido fielmente. `warn` = divergência de comportamento; `usedDefault` =
+// propriedade ausente no arquivo, substituída por um valor padrão do importador.
+const NOOP_REPORT = Object.freeze({ warn() {}, usedDefault() {} });
+
+function componentReport(report, label) {
+    return {
+        warn: (message) => report.warnings.push(`${label}: ${message}`),
+        usedDefault: (propriedade, valor) => report.defaults.push({ componente: label, propriedade, valor })
+    };
+}
 
 // ============================================================
 // LEITURA DE ARQUIVO
@@ -636,7 +673,8 @@ function findDynamicProperty(simEl, propertyName) {
     if (!simEl) return null;
     const dyn = simEl.querySelector(':scope > DynamicProperties') || simEl.querySelector('DynamicProperties');
     if (!dyn) return null;
-    const candidates = dyn.querySelectorAll('Item');
+    // O DWSIM 9 grava cada propriedade dinâmica como <Property>; <Item> é o formato antigo.
+    const candidates = dyn.querySelectorAll('Property, Item');
     for (const item of candidates) {
         const name = queryString(item, 'Name') || queryStringDeep(item, ['Name']);
         if (name === propertyName) {
@@ -674,7 +712,7 @@ function tankStreamPressurePa(gObj, simObjects) {
     return null;
 }
 
-function pumpParameters(simEl, streamFlowM3s = null) {
+function pumpParameters(simEl, streamFlowM3s = null, report = NOOP_REPORT) {
     // DWSIM: Pressão em Pa, vazão em m³/s.
     // GAAP:  Pressão em bar, vazão em L/s.
     const pressureIncreasePa = queryNumeric(simEl, 'PressureIncrease', 0)
@@ -704,7 +742,9 @@ function pumpParameters(simEl, streamFlowM3s = null) {
     // Delta P / Pressão de saída / Potência: no DWSIM o ΔP é fixo e η é o valor digitado, sem curvas.
     // O ΔP e η gravados são os do ponto resolvido, que valem em qualquer vazão.
     if (calcMode && calcMode !== 'Curves') {
-        const eficienciaFixa = clamp(efficiency / 100, 0.05, 1) || 0.78;
+        if (!(efficiency > 0)) report.usedDefault('eficiência hidráulica', '78 %');
+        if (!(curveNpshrM > 0)) report.usedDefault('NPSH requerido', '2,5 m');
+        const eficienciaFixa = efficiency > 0 ? clamp(efficiency / 100, 0.05, 1) : 0.78;
         const npshFixoM = curveNpshrM > 0 ? Math.max(0.05, curveNpshrM) : 2.5;
         return {
             isOn: false,
@@ -724,8 +764,14 @@ function pumpParameters(simEl, streamFlowM3s = null) {
     }
     const pressaoMaximaBar = curve?.pressaoMaximaBar ?? Math.max(0.05, pressureIncreasePa * PA_TO_BAR);
     const vazaoNominalLps = curve?.vazaoMaximaLps ?? Math.max(0.1, curveFlowM3s * M3S_TO_LPS);
-    const eficienciaHidraulica = clamp((curve?.eficienciaMaximaPct ?? efficiency) / 100, 0.18, 0.95) || 0.78;
+    const eficienciaPct = curve?.eficienciaMaximaPct ?? efficiency;
+    if (!(eficienciaPct > 0)) report.usedDefault('eficiência hidráulica', '78 %');
+    const eficienciaHidraulica = eficienciaPct > 0 ? clamp(eficienciaPct / 100, 0.18, 0.95) : 0.78;
+    if (curve?.npshRequeridoM === undefined && !(curveNpshrM > 0)) report.usedDefault('NPSH requerido', '2,5 m');
     const npshRequeridoM = curve?.npshRequeridoM ?? (curveNpshrM > 0 ? Math.max(0.05, curveNpshrM) : 2.5);
+    if (curve && curve.erroRmsRelativo > PUMP_CURVE_FIT_WARN_RMS) {
+        report.warn(`a curva de carga tabelada desvia do modelo parabólico do GAAP (erro RMS de ${(curve.erroRmsRelativo * 100).toFixed(1)}% da carga de shutoff); o GAAP ainda não importa curva tabelada, então a vazão e o ΔP da bomba podem divergir do DWSIM.`);
+    }
 
     // A bomba do fluxograma do DWSIM está sempre operando: chega comandada a 100% e
     // o acionamento efetivo sobe pela rampa quando a simulação começa.
@@ -746,6 +792,8 @@ function pumpParameters(simEl, streamFlowM3s = null) {
 }
 
 const PUMP_CURVE_FLOW_TO_M3S = { 'm3/s': 1, 'm3/h': 1 / 3600, 'l/s': 1e-3 };
+// Erro RMS (relativo à carga de shutoff tabelada) acima do qual o ajuste parabólico merece aviso.
+const PUMP_CURVE_FIT_WARN_RMS = 0.02;
 
 function readPumpCurve(curveSetEl, tag) {
     const curveEl = childElement(curveSetEl, tag);
@@ -791,10 +839,20 @@ function pumpCurveParameters(simEl) {
     if (!(headShutoffM > 0) || !(slope < 0)) return null;
     const vazaoMaximaM3s = Math.sqrt(headShutoffM / -slope);
 
+    // Erro RMS do ajuste sobre os pontos tabelados, relativo à maior carga da tabela: relativo ao
+    // ponto (y) explodiria perto de H = 0, onde a curva real de fabricante também é a menos importante.
+    const headTableMaxM = headPoints.reduce((max, p) => Math.max(max, p.y), 0);
+    const sumSquaredError = headPoints.reduce((sum, { qM3s, y }) => {
+        const fitted = headShutoffM * (1 - (qM3s / vazaoMaximaM3s) ** 2);
+        return sum + (fitted - y) ** 2;
+    }, 0);
+    const erroRmsRelativo = headTableMaxM > 0 ? Math.sqrt(sumSquaredError / headPoints.length) / headTableMaxM : 0;
+
     // pressaoMaxima é o shutoff com a água de referência do GAAP (BombaLogica escala por ρ).
     const result = {
         pressaoMaximaBar: headShutoffM * DEFAULT_FLUID_DENSITY_KG_M3 * GRAVITY * PA_TO_BAR,
-        vazaoMaximaLps: vazaoMaximaM3s * M3S_TO_LPS
+        vazaoMaximaLps: vazaoMaximaM3s * M3S_TO_LPS,
+        erroRmsRelativo
     };
 
     const npshr = readPumpCurve(curveSetEl, 'CurveNPSHr');
@@ -820,21 +878,23 @@ function pumpCurveParameters(simEl) {
     return result;
 }
 
-function valveParameters(simEl) {
-    // DWSIM usa Kv; GAAP usa Cv internamente (Cv = Kv / 0.865).
+function valveParameters(simEl, report = NOOP_REPORT) {
+    // DWSIM usa Kv; GAAP usa Cv internamente (Cv = 1,16·Kv, o fator do Valve.vb).
     const rawCoeff = queryNumeric(simEl, 'Kv', 0)
         || queryNumeric(simEl, 'ActualKv', 0)
         || queryNumericDeep(simEl, ['Kv', 'ActualKv', 'Cv'], 0);
     const openingPct = queryNumeric(simEl, 'OpeningPct', 0)
         || queryNumeric(simEl, 'OutputAbs', 0)
         || queryNumericDeep(simEl, ['OpeningPct', 'OutputAbs', 'Opening'], 0);
+    // Valve.vb: o padrão é UserDefined com a expressão "1.0*OP" (linear).
     const characteristic = queryString(simEl, 'DefinedOpeningKvRelationShipType', '')
-        || queryStringDeep(simEl, ['DefinedOpeningKvRelationShipType', 'Characteristic'], 'EqualPercentage');
+        || queryStringDeep(simEl, ['DefinedOpeningKvRelationShipType', 'Characteristic'], 'UserDefined');
+    const expression = queryString(simEl, 'PercentOpeningVersusPercentKvExpression', '1.0*OP');
     const flowCoeffUnit = queryString(simEl, 'FlowCoefficient', '')
         || queryStringDeep(simEl, ['FlowCoefficient', 'CoeffUnit'], '');
 
     // Valve.vb: com FlowCoefficient = Cv (enum 1) o campo <Kv> guarda um Cv. O DWSIM converte
-    // com Kv = Cv/1,16; o GAAP usa 1 Cv = 1,156 Kv (diferença de 0,35%).
+    // com Kv = Cv/1,16 e o importador usa o mesmo fator no sentido Kv -> Cv.
     // O `cv` interno é sempre Cv; a unidade só define como o painel mostra o coeficiente,
     // para o aluno ver o mesmo número que digitou no DWSIM.
     const unit = flowCoeffUnit.trim().toLowerCase();
@@ -842,18 +902,23 @@ function valveParameters(simEl) {
     let cv = 160;
     if (rawCoeff > 0) {
         cv = arquivoEmCv ? rawCoeff : rawCoeff / KV_PER_CV;
+    } else {
+        report.usedDefault('Cv', '160');
     }
 
     // Sem a relação abertura/Kv habilitada, o DWSIM usa o coeficiente cheio em qualquer abertura.
     // Padrões do Valve.vb quando a tag falta: EnableOpeningKvRelationship = False e CharacteristicParameter = 50.
     const relationshipEnabled = queryString(simEl, 'EnableOpeningKvRelationship', 'false').toLowerCase() !== 'false';
-    const tipoCaracteristica = relationshipEnabled ? mapValveCharacteristic(characteristic) : 'linear';
+    const tipoCaracteristica = relationshipEnabled ? mapValveCharacteristic(characteristic, expression, report) : 'linear';
     const grauAbertura = relationshipEnabled ? normalizarAberturaPercentual(openingPct) : 100;
     // Na igual porcentagem o DWSIM usa <CharacteristicParameter> como rangeabilidade.
     const characteristicParameter = queryNumeric(simEl, 'CharacteristicParameter', 50);
     const rangeabilidade = tipoCaracteristica === 'equal_percentage' && characteristicParameter > 1
         ? clamp(characteristicParameter, 5, 1000)
         : 30;
+
+    // <Actuator Delay> (s): tempo morto do atuador no modo dinâmico do DWSIM; ausente = sem atraso.
+    const atrasoAtuadorS = Math.max(0, findDynamicProperty(simEl, 'Actuator Delay') ?? 0);
 
     return {
         // Mesma regra do domínio (ValvulaLogica.setAbertura): aberta acima do limiar de vedação de 0,05%.
@@ -867,17 +932,40 @@ function valveParameters(simEl) {
         perfilCaracteristica: 'custom',
         tipoCaracteristica,
         rangeabilidade,
-        tempoCursoSegundos: 6.0
+        tempoCursoSegundos: 6.0,
+        atrasoAtuadorS
     };
 }
 
-function mapValveCharacteristic(dwsimCharacteristic) {
-    const normalized = String(dwsimCharacteristic || '').toLowerCase().replace(/[^a-z]/g, '');
-    if (normalized.includes('quick')) return 'quick_opening';
-    if (normalized.includes('linear')) return 'linear';
-    return 'equal_percentage';
+// Valve.OpeningKvRelationshipType: Linear = 0, EqualPercentage = 1, QuickOpening = 2, UserDefined = 3,
+// DataTable = 4 (o XML grava o nome do enum; o número é aceito por segurança).
+const DWSIM_VALVE_CHARACTERISTIC_BY_INDEX = ['linear', 'equalpercentage', 'quickopening', 'userdefined', 'datatable'];
+
+// Expressões do UserDefined equivalentes a Kv_efetivo = Kv·OP/100 (linear), sem espaços.
+const DWSIM_LINEAR_VALVE_EXPRESSION = /^(1(\.0*)?\*)?op(\*1(\.0*)?)?$/;
+
+function mapValveCharacteristic(dwsimCharacteristic, expression = '1.0*OP', report = NOOP_REPORT) {
+    let normalized = String(dwsimCharacteristic || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+    if (/^[0-9]+$/.test(normalized)) normalized = DWSIM_VALVE_CHARACTERISTIC_BY_INDEX[Number(normalized)] || '';
+    if (normalized === 'equalpercentage') return 'equal_percentage';
+    if (normalized === 'quickopening') return 'quick_opening';
+    if (normalized === 'linear') return 'linear';
+    if (normalized === 'userdefined') {
+        const compact = String(expression || '').toLowerCase().replace(/\s+/g, '');
+        if (DWSIM_LINEAR_VALVE_EXPRESSION.test(compact)) return 'linear';
+        report.warn(`característica definida pelo usuário "${String(expression).trim()}" não é linear; importada como linear (o GAAP só tem linear, igual porcentagem e abertura rápida).`);
+        return 'linear';
+    }
+    if (normalized === 'datatable') {
+        report.warn('característica por tabela (DataTable) não suportada ainda; importada como linear.');
+        return 'linear';
+    }
+    report.warn(`característica de válvula "${dwsimCharacteristic}" desconhecida; importada como linear.`);
+    return 'linear';
 }
 
+// Heurística antiga do setpoint, usada só quando a unidade da propriedade controlada pelo PID não é
+// reconhecível: valores até a altura do tanque viram fração da altura, até 1 viram fração, o resto já é %.
 function normalizeSetpointToPercentage(spValue, maxLevel = 2.4) {
     const sp = Number(spValue);
     if (!Number.isFinite(sp) || sp <= 0) return 50;
@@ -888,6 +976,55 @@ function normalizeSetpointToPercentage(spValue, maxLevel = 2.4) {
         return clamp(Math.round(sp * 1000) / 10, 1, 99);
     }
     return clamp(Math.round(sp * 10) / 10, 1, 99);
+}
+
+// Unidades da propriedade controlada (PropertyUnits do PID / SelectedPropertyUnits do medidor).
+const SETPOINT_LENGTH_UNITS_TO_M = { m: 1, cm: 0.01, mm: 0.001, ft: 0.3048, in: 0.0254 };
+const SETPOINT_VOLUME_UNITS_TO_M3 = { m3: 1, l: 1e-3, dm3: 1e-3, cm3: 1e-6, ml: 1e-6, ft3: 0.028316847, gal: 0.003785412, bbl: 0.158987295 };
+const SETPOINT_UNIT_METERS = Object.freeze({ kind: 'length', factor: 1, label: 'm' });
+const SETPOINT_UNIT_CUBIC_METERS = Object.freeze({ kind: 'volume', factor: 1, label: 'm³' });
+
+function classifySetpointUnit(unit, unitType = '') {
+    const norm = String(unit || '').trim().toLowerCase().replace(/\s+/g, '').replace(/³/g, '3').replace('^3', '3');
+    if (norm in SETPOINT_LENGTH_UNITS_TO_M) return { kind: 'length', factor: SETPOINT_LENGTH_UNITS_TO_M[norm], label: norm };
+    if (norm in SETPOINT_VOLUME_UNITS_TO_M3) return { kind: 'volume', factor: SETPOINT_VOLUME_UNITS_TO_M3[norm], label: norm };
+    if (norm === '%' || norm === 'percent' || norm === 'pct') return { kind: 'percent', factor: 1, label: '%' };
+    if (norm === 'fraction' || norm === 'frac' || norm === 'fracao' || norm === 'fração') return { kind: 'percent', factor: 100, label: 'fração' };
+    // Sem unidade explícita, o tipo da unidade diz a grandeza no SI do DWSIM (m, m³).
+    const type = String(unitType || '').trim().toLowerCase();
+    if (!norm && type === 'volume') return SETPOINT_UNIT_CUBIC_METERS;
+    if (!norm && (type === 'distance' || type === 'length')) return SETPOINT_UNIT_METERS;
+    return null;
+}
+
+// Converte o setpoint do PID para % da capacidade (volume) ou da altura útil (comprimento).
+function setpointToPercentage(spValue, unit, alturaUtilM, capacidadeL) {
+    const sp = Number(spValue);
+    if (!Number.isFinite(sp)) return null;
+    let percent;
+    if (unit.kind === 'length') percent = (sp * unit.factor / alturaUtilM) * 100;
+    else if (unit.kind === 'volume') percent = (sp * unit.factor * M3_TO_L / capacidadeL) * 100;
+    else percent = sp * unit.factor;
+    return Number.isFinite(percent) ? percent : null;
+}
+
+function readObjectDataAttributes(element, tag) {
+    const node = element?.querySelector?.(tag);
+    const xml = node ? '' : serializeXml(element);
+    const read = (attr) => {
+        const direct = node?.getAttribute?.(attr);
+        if (direct) return direct;
+        if (!xml) return '';
+        const match = xml.match(new RegExp(`<${tag}[^>]*\\s${attr}="([^"]*)"`, 'i'));
+        return match ? match[1] : '';
+    };
+    return {
+        id: read('ID'),
+        name: read('Name'),
+        property: read('Property'),
+        units: read('PropertyUnits'),
+        unitsType: read('PropertyUnitsType')
+    };
 }
 
 function findTankControlInfo(tankName, tankTag, simObjects) {
@@ -916,21 +1053,10 @@ function findTankControlInfo(tankName, tankTag, simObjects) {
         const simType = String(obj.type || '').toLowerCase();
         if (simType.includes('pidcontroller') || simType.includes('controller')) {
             const el = obj.element;
-            let controlledId = '';
-            let controlledName = '';
-
-            const controlledDataEl = el?.querySelector?.('ControlledObjectData');
-            if (controlledDataEl) {
-                controlledId = controlledDataEl.getAttribute?.('ID') || '';
-                controlledName = controlledDataEl.getAttribute?.('Name') || '';
-            }
-            if (!controlledId && el) {
-                const xmlStr = serializeXml(el);
-                const idMatch = xmlStr.match(/<ControlledObjectData[^>]*\bID="([^"]+)"/i);
-                if (idMatch) controlledId = idMatch[1];
-                const nameMatch = xmlStr.match(/<ControlledObjectData[^>]*\bName="([^"]+)"/i);
-                if (nameMatch) controlledName = nameMatch[1];
-            }
+            const controlled = readObjectDataAttributes(el, 'ControlledObjectData');
+            const manipulated = readObjectDataAttributes(el, 'ManipulatedObjectData');
+            let controlledId = controlled.id;
+            const controlledName = controlled.name;
             if (!controlledId) {
                 controlledId = queryStringDeep(el, ['ControlledObject', 'ControlledObjectID']);
             }
@@ -946,20 +1072,35 @@ function findTankControlInfo(tankName, tankTag, simObjects) {
 
             if (isDirectMatch || isLevelGaugeMatch) {
                 const spValue = queryNumericDeep(el, ['SetPoint', 'SPValue', 'AdjustValue'], 0);
-                const kp = queryNumericDeep(el, ['Kp'], 4);
-                const ki = queryNumericDeep(el, ['Ki'], 0.6);
-                const kd = queryNumericDeep(el, ['Kd'], 0);
+                // null = a tag falta no XML (o importador cai no ganho padrão do GAAP e avisa).
+                const kp = queryNumericDeep(el, ['Kp'], null);
+                const ki = queryNumericDeep(el, ['Ki'], null);
+                const kd = queryNumericDeep(el, ['Kd'], null);
                 const activeStr = queryStringDeep(el, ['Active', 'IsActive'], 'true').toLowerCase();
                 const active = activeStr !== 'false' && activeStr !== '0';
+                const manualStr = queryString(el, 'ManualOverride', 'false').toLowerCase();
+                const reverseStr = queryString(el, 'ReverseActing', '').toLowerCase();
+                const viaGauge = !isDirectMatch && Boolean(isLevelGaugeMatch);
 
                 return {
                     found: true,
                     active,
+                    manualOverride: manualStr === 'true',
                     setpointRaw: spValue,
                     maxLevel: levelGaugeMax,
                     kp,
                     ki,
-                    kd
+                    kd,
+                    // Padrões do PID.vb: ReverseActing = False, OutputMin/OutputMax = ±1000, Offset = 0.
+                    reverseActing: reverseStr === 'true',
+                    outputMin: queryNumeric(el, 'OutputMin', -1000),
+                    outputMax: queryNumeric(el, 'OutputMax', 1000),
+                    offset: queryNumeric(el, 'Offset', 0),
+                    controlled,
+                    manipulated,
+                    viaGauge,
+                    gaugeProperty: viaGauge ? queryString(associatedLevelGauge.element, 'SelectedProperty') : '',
+                    gaugeUnits: viaGauge ? queryString(associatedLevelGauge.element, 'SelectedPropertyUnits') : ''
                 };
             }
         }
@@ -968,7 +1109,132 @@ function findTankControlInfo(tankName, tankTag, simObjects) {
     return null;
 }
 
-function tankParameters(simEl, tankName = '', simObjects = null, tankTag = '', streamPressurePaValue = null) {
+// Unidade do setpoint do PID. Com medidor de nível entre o PID e o tanque, a grandeza é a monitorada
+// pelo medidor (Liquid Level, em m), que prevalece sobre o PropertyUnits do PID (o DWSIM grava ali
+// "m3" mesmo para o nível em metros). Sem medidor, vale o PropertyUnits da propriedade controlada.
+function resolveSetpointUnit(controlInfo) {
+    if (controlInfo.viaGauge && controlInfo.gaugeProperty) {
+        const property = controlInfo.gaugeProperty.toLowerCase();
+        const gaugeUnit = classifySetpointUnit(controlInfo.gaugeUnits);
+        if (/level|nivel|nível|height|altura/.test(property)) {
+            return gaugeUnit?.kind === 'length' ? gaugeUnit : SETPOINT_UNIT_METERS;
+        }
+        if (/volume/.test(property)) {
+            return gaugeUnit?.kind === 'volume' ? gaugeUnit : SETPOINT_UNIT_CUBIC_METERS;
+        }
+    }
+    return classifySetpointUnit(controlInfo.controlled?.units, controlInfo.controlled?.unitsType);
+}
+
+// Válvulas e bombas ligadas ao tanque por correntes/canos (equivalentes às "pernas" do tanque no GAAP,
+// onde TanqueLogico.getAtuadoresControleNivel olha os vizinhos diretos e os vizinhos das válvulas/bombas).
+function collectAdjacentEquipment(startName, direction, graphicObjects, simObjects) {
+    const found = [];
+    const visited = new Set([startName]);
+    const queue = [startName];
+    while (queue.length > 0) {
+        const gObj = graphicObjects.get(queue.shift());
+        const links = direction === 'in'
+            ? (gObj?.inputs || []).map((c) => c.sourceName)
+            : (gObj?.outputs || []).map((c) => c.targetName);
+        for (const next of links) {
+            const nextGObj = graphicObjects.get(next);
+            if (!next || visited.has(next) || !nextGObj) continue;
+            visited.add(next);
+            const type = resolveDwsimComponentType(nextGObj.objectType, simObjects?.get(next)?.type);
+            if (type) {
+                found.push({ name: next, tag: nextGObj.tag || next, type });
+            } else {
+                queue.push(next);
+            }
+        }
+    }
+    return found;
+}
+
+function tankLegActuators(tankName, graphicObjects, simObjects) {
+    const legs = { entrada: [], saida: [] };
+    if (!graphicObjects || !graphicObjects.has(tankName)) return legs;
+    const add = (leg, item) => {
+        if ((item.type === 'valve' || item.type === 'pump') && item.name !== tankName
+            && !legs.entrada.some((x) => x.name === item.name) && !legs.saida.some((x) => x.name === item.name)) {
+            legs[leg].push(item);
+        }
+    };
+    [['entrada', 'in'], ['saida', 'out']].forEach(([leg, direction]) => {
+        collectAdjacentEquipment(tankName, direction, graphicObjects, simObjects)
+            .filter((item) => item.type === 'valve' || item.type === 'pump')
+            .forEach((item) => {
+                add(leg, item);
+                ['in', 'out'].forEach((dir) => collectAdjacentEquipment(item.name, dir, graphicObjects, simObjects)
+                    .forEach((neighbor) => add(leg, neighbor)));
+            });
+    });
+    return legs;
+}
+
+function findGraphicObjectByIdOrTag(graphicObjects, id, name) {
+    if (!graphicObjects) return null;
+    if (id && graphicObjects.has(id)) return graphicObjects.get(id);
+    if (name && graphicObjects.has(name)) return graphicObjects.get(name);
+    for (const gObj of graphicObjects.values()) {
+        if (name && gObj.tag === name) return gObj;
+    }
+    return null;
+}
+
+// Compara o PID do DWSIM com o controle de nível do GAAP e avisa o que não é traduzido fielmente.
+function reportTankControlDifferences(controlInfo, legs, graphicObjects, report) {
+    const valvulas = [...legs.entrada.map((v) => ({ ...v, perna: 'entrada' })), ...legs.saida.map((v) => ({ ...v, perna: 'saida' }))]
+        .filter((item) => item.type === 'valve');
+    const bombas = [...legs.entrada, ...legs.saida].filter((item) => item.type === 'pump');
+    const { manipulated } = controlInfo;
+    const manipulatedG = findGraphicObjectByIdOrTag(graphicObjects, manipulated.id, manipulated.name);
+    const manipulatedLabel = manipulated.name || manipulatedG?.tag || manipulated.id || '?';
+    const manipulatedValve = manipulatedG ? valvulas.find((item) => item.name === manipulatedG.name) : null;
+
+    if (!manipulated.id && !manipulated.name) {
+        report.warn('o PID não informa o objeto manipulado; o GAAP controla as válvulas de entrada/saída do tanque.');
+    } else if (!manipulatedValve) {
+        report.warn(`o objeto manipulado pelo PID ("${manipulatedLabel}") não é uma válvula de entrada/saída deste tanque; `
+            + (valvulas.length > 0
+                ? `o GAAP vai controlar ${valvulas.map((v) => v.tag).join(', ')} em vez dele.`
+                : 'o tanque não tem válvula de entrada/saída para o controle de nível do GAAP atuar.'));
+    }
+
+    if (valvulas.length + bombas.length > 1) {
+        const lista = [...valvulas.map((v) => v.tag), ...bombas.map((b) => `${b.tag} (bomba, mantida em 100%)`)];
+        report.warn(`o GAAP atua em mais de um atuador (${lista.join(', ')}); o PID do DWSIM manipula só "${manipulatedLabel}".`);
+    }
+
+    if (manipulatedValve) {
+        const saida = manipulatedValve.perna === 'saida';
+        if (saida !== controlInfo.reverseActing) {
+            report.warn(`ReverseActing=${controlInfo.reverseActing ? 'true' : 'false'} com válvula de ${saida ? 'saída' : 'entrada'}: `
+                + 'o controle de nível do GAAP abre a válvula de saída e fecha a de entrada quando o nível sobe; '
+                + 'o sentido de ação do PID do DWSIM é o oposto.');
+        }
+    }
+
+    if (controlInfo.outputMin > 0 || controlInfo.outputMax < 100) {
+        report.warn(`os limites de saída do PID (${controlInfo.outputMin} a ${controlInfo.outputMax}) restringem a abertura; o GAAP usa 0 a 100%.`);
+    }
+    if (controlInfo.offset !== 0) {
+        report.warn(`o Offset do PID (${controlInfo.offset}) não é importado.`);
+    }
+    if (controlInfo.manualOverride) {
+        report.warn('o PID está em modo manual (ManualOverride) no DWSIM, mas o controle de nível do GAAP é importado ativo.');
+    }
+    if (/^PROP_TK_1$/i.test(controlInfo.controlled?.property || '')) {
+        report.warn('a propriedade controlada pelo PID é o Volume do tanque (PROP_TK_1, a capacidade), não o nível; o setpoint foi convertido como fração da capacidade.');
+    }
+}
+
+function tankParameters(simEl, tankName = '', simObjects = null, tankTag = '', context = {}) {
+    const report = context.report || NOOP_REPORT;
+    const graphicObjects = context.graphicObjects || null;
+    const passante = context.modeloTanque === DWSIM_TANK_MODEL.PASSANTE;
+    const streamPressurePaValue = context.streamPressurePa;
     // DWSIM Volume em m³; GAAP capacidadeMaxima em litros.
     const volumeM3 = queryNumeric(simEl, 'Volume', 0)
         || findDimensionValue(simEl, 'Volume')
@@ -986,13 +1252,18 @@ function tankParameters(simEl, tankName = '', simObjects = null, tankTag = '', s
         alturaM = controlInfo.maxLevel;
     }
     if (!alturaM || alturaM <= 0) {
-        alturaM = 2.4;
+        // Tank.vb: a propriedade dinâmica "Height" (altura de líquido disponível) vale 2 m por padrão.
+        alturaM = 2;
+        report.usedDefault('altura útil', '2 m');
     }
+    if (!(volumeM3 > 0)) report.usedDefault('volume', '10 L');
 
     const capacidadeMaximaL = Math.max(10, volumeM3 * M3_TO_L);
     const alturaUtilMetros = Math.max(0.5, alturaM);
     const alturaBocalEntradaM = Math.min(alturaUtilMetros * 0.9, alturaUtilMetros - 0.2);
-    const alturaBocalSaidaM = Math.min(0.2, alturaUtilMetros * 0.1);
+    // Tank.vb (modo dinâmico): P_saída = 101325 + ρ·9,8·nível, o nível inteiro sobre o fundo; o
+    // bocal de saída fica no fundo para o GAAP reproduzir essa coluna de líquido.
+    const alturaBocalSaidaM = 0;
     const volumeAtualL = (clamp(liquidLevelM, 0, alturaUtilMetros) / alturaUtilMetros) * capacidadeMaximaL;
 
     // Pré-carga (só vale com o toggle "Tanque real"): a do vaso vazio que, por Boyle, dá a pressão do
@@ -1012,18 +1283,37 @@ function tankParameters(simEl, tankName = '', simObjects = null, tankTag = '', s
     let ki = 0.6;
     let kd = 0;
 
+    const convertSetpoint = (rawValue, unit) => {
+        if (unit) {
+            const percent = setpointToPercentage(rawValue, unit, alturaUtilMetros, capacidadeMaximaL);
+            if (percent !== null) {
+                const rounded = Math.round(percent * 10) / 10;
+                const limited = clamp(rounded, 1, 99);
+                if (limited !== rounded) {
+                    report.warn(`o setpoint do PID (${rawValue} ${unit.label}) equivale a ${percent.toFixed(1)}%, fora de 1 a 99%; foi limitado a ${limited}%.`);
+                }
+                return limited;
+            }
+        }
+        report.warn(`a unidade da propriedade controlada pelo PID não foi reconhecida; o setpoint ${rawValue} foi convertido por heurística (fração da altura do tanque).`);
+        return normalizeSetpointToPercentage(rawValue, alturaUtilMetros);
+    };
+
     if (controlInfo?.found) {
         setpointAtivo = controlInfo.active;
-        setpoint = normalizeSetpointToPercentage(controlInfo.setpointRaw, alturaUtilMetros);
+        setpoint = convertSetpoint(controlInfo.setpointRaw, resolveSetpointUnit(controlInfo));
         if (Number.isFinite(controlInfo.kp) && controlInfo.kp > 0) kp = controlInfo.kp;
+        else report.warn(`Kp ausente ou inválido no PID; usado o ganho padrão do GAAP (kp = ${kp}).`);
         if (Number.isFinite(controlInfo.ki) && controlInfo.ki >= 0) ki = controlInfo.ki;
+        else report.warn(`Ki ausente ou inválido no PID; usado o ganho padrão do GAAP (ki = ${ki}).`);
         if (Number.isFinite(controlInfo.kd) && controlInfo.kd >= 0) kd = controlInfo.kd;
+        reportTankControlDifferences(controlInfo, tankLegActuators(tankName, graphicObjects, simObjects), graphicObjects, report);
     } else {
         const directSp = findDynamicProperty(simEl, 'Level Setpoint')
             || queryNumericDeep(simEl, ['SetPoint', 'LevelSetPoint', 'SPValue'], 0);
         if (directSp > 0) {
             setpointAtivo = true;
-            setpoint = normalizeSetpointToPercentage(directSp, alturaUtilMetros);
+            setpoint = convertSetpoint(directSp, null);
         }
     }
 
@@ -1032,11 +1322,19 @@ function tankParameters(simEl, tankName = '', simObjects = null, tankTag = '', s
         volumeAtual: volumeAtualL,
         volumeInicial: volumeAtualL,
         alturaUtilMetros,
-        coeficienteSaida: 0.82,
-        // O tanque do DWSIM estacionário é passante (P entrada = P saída); o vaso fechado do
-        // GAAP reproduz isso no regime permanente, com o nível ajustando o colchão de gás.
-        tipoTanque: 'fechado',
-        ...(pressaoPreCargaBar !== undefined ? { pressaoPreCargaBar } : {}),
+        ...(passante
+            ? {
+                // Estacionário do DWSIM: o tanque é passante (P entrada = P saída); o vaso fechado do
+                // GAAP reproduz isso com o toggle "Tanque real" desligado.
+                coeficienteSaida: 0.82,
+                tipoTanque: TIPO_TANQUE_FECHADO,
+                ...(pressaoPreCargaBar !== undefined ? { pressaoPreCargaBar } : {})
+            }
+            : {
+                // Dinâmico do DWSIM: o tanque é atmosférico (Tank.vb: pressão de saída = 101325 Pa + ρ·g·nível),
+                // então o coeficiente de saída fica no padrão do componente.
+                tipoTanque: TIPO_TANQUE_ATMOSFERICO
+            }),
         // O tanque do DWSIM não tem PSV (a ReliefValve é um equipamento à parte, só dinâmico).
         pressaoAlivioBar: null,
         // Nem perdas nos bocais (no DWSIM elas só existem como acessório do cano). Sem a chave, o
@@ -1053,13 +1351,12 @@ function tankParameters(simEl, tankName = '', simObjects = null, tankTag = '', s
     };
 }
 
-function kelvinToCelsius(kelvinOrCelsius, fallbackC = 25) {
-    const val = Number(kelvinOrCelsius);
+// O DWSIM grava todas as temperaturas em SI (K) no XML (corrente 298,15; trocador 325,1...), então a
+// conversão é sempre de kelvin; a heurística antiga (> 150 = K) confundia, por exemplo, 120 K com 120 °C.
+function kelvinToCelsius(kelvin, fallbackC = 25) {
+    const val = Number(kelvin);
     if (!Number.isFinite(val)) return fallbackC;
-    if (val > 150) {
-        return Math.round((val - 273.15) * 100) / 100;
-    }
-    return val;
+    return Math.round((val - 273.15) * 100) / 100;
 }
 
 function streamPressurePa(simEl, mixture = streamMixtureProperties(simEl)) {
@@ -1069,7 +1366,7 @@ function streamPressurePa(simEl, mixture = streamMixtureProperties(simEl)) {
         || queryNumericDeep(simEl, ['pressure', 'Pressure'], 0);
 }
 
-function sourceParameters(simEl) {
+function sourceParameters(simEl, report = NOOP_REPORT) {
     const mixture = streamMixtureProperties(simEl);
     const gaugePressurePa = findDimensionValue(simEl, 'GaugePressure')
         || queryNumeric(simEl, 'GaugePressure', 0)
@@ -1104,7 +1401,10 @@ function sourceParameters(simEl) {
         pressaoFonteBar = gaugePressurePa * PA_TO_BAR;
     } else if (pressurePa > 0) {
         pressaoFonteBar = absolutePaToGaugeBar(pressurePa);
+    } else {
+        report.usedDefault('pressão da fonte', `${DEFAULT_SOURCE_PRESSURE_BAR} barg`);
     }
+    if (!(flowM3s > 0)) report.usedDefault('vazão máxima da fonte', `${DEFAULT_SOURCE_MAX_FLOW_LPS} L/s`);
     const vazaoMaximaLps = flowM3s > 0
         ? Math.max(0.1, flowM3s * M3S_TO_LPS)
         : DEFAULT_SOURCE_MAX_FLOW_LPS;
@@ -1132,11 +1432,13 @@ function sourceParameters(simEl) {
     };
 }
 
-function sinkParameters(simEl = null) {
+function sinkParameters(simEl = null, report = NOOP_REPORT) {
     let pressaoSaidaBar = 0;
-    if (simEl) {
-        const pressurePa = streamPressurePa(simEl);
-        if (pressurePa > 0) pressaoSaidaBar = absolutePaToGaugeBar(pressurePa);
+    const pressurePa = simEl ? streamPressurePa(simEl) : 0;
+    if (pressurePa > 0) {
+        pressaoSaidaBar = absolutePaToGaugeBar(pressurePa);
+    } else {
+        report.usedDefault('pressão do dreno', '0 barg');
     }
     return {
         pressaoSaidaBar,
@@ -1144,19 +1446,20 @@ function sinkParameters(simEl = null) {
     };
 }
 
-function heatExchangerParameters(simEl, dwsimType = '') {
+function heatExchangerParameters(simEl, dwsimType = '', report = NOOP_REPORT) {
     const normType = String(dwsimType || '').toLowerCase();
     const isCooler = normType.includes('cooler') || normType.includes('resfriador');
     const isHeater = normType.includes('heater') || normType.includes('aquecedor');
 
     // 1. Área de troca térmica (m²)
-    const areaM2 = queryNumeric(simEl, 'Area', 0)
+    const areaLida = queryNumeric(simEl, 'Area', 0)
         || queryNumeric(simEl, 'ExchangeArea', 0)
         || queryNumeric(simEl, 'HeatExchangeArea', 0)
         || queryNumeric(simEl, 'SurfaceArea', 0)
         || findDimensionValue(simEl, 'Area')
-        || queryNumericDeep(simEl, ['Area', 'ExchangeArea', 'HeatExchangeArea', 'SurfaceArea'], 0)
-        || 1.0;
+        || queryNumericDeep(simEl, ['Area', 'ExchangeArea', 'HeatExchangeArea', 'SurfaceArea'], 0);
+    if (!(areaLida > 0)) report.usedDefault('área de troca', '1 m²');
+    const areaM2 = areaLida > 0 ? areaLida : 1.0;
 
     // 2. Coeficiente global de transferência de calor U (W/(m²·K))
     const overallU = queryNumeric(simEl, 'OverallHTC', 0)
@@ -1178,8 +1481,10 @@ function heatExchangerParameters(simEl, dwsimType = '') {
             ua = overallU * areaM2;
         } else if (isCooler || isHeater) {
             ua = 5000;
+            report.usedDefault('UA', '5000 W/K');
         } else {
             ua = 2500;
+            report.usedDefault('UA', '2500 W/K');
         }
     }
 
@@ -1194,6 +1499,7 @@ function heatExchangerParameters(simEl, dwsimType = '') {
         || queryNumericDeep(simEl, ['OutletTemperature', 'ServiceTemperature', 'UtilityTemperature', 'TargetTemperature', 'ColdInletTemperature', 'HotInletTemperature'], 0);
 
     const tempServico = rawTemp > 0 ? kelvinToCelsius(rawTemp, defaultTemp) : defaultTemp;
+    if (!(rawTemp > 0)) report.usedDefault('temperatura de serviço', `${defaultTemp} °C`);
 
     // 5. Perda de carga local K
     const perdaK = queryNumeric(simEl, 'MinorLoss', 0)
@@ -1210,12 +1516,21 @@ function heatExchangerParameters(simEl, dwsimType = '') {
         || 1.0;
     const efetividadeMaxima = clamp(rawEff > 1 ? rawEff / 100 : rawEff, 0.1, 1.0);
 
+    // <CorrectionFactorLMTD>: fator F da LMTD (1 = contracorrente/ideal). O GAAP o aplica ao UA.
+    const fatorFLido = queryNumeric(simEl, 'CorrectionFactorLMTD', NaN);
+    const fatorF = Number.isFinite(fatorFLido) && fatorFLido > 0 ? clamp(fatorFLido, 0.05, 1) : 1;
+
+    // O DWSIM tem queda de pressão por lado (HotSidePressureDrop/ColdSidePressureDrop); o K local por
+    // lado do GAAP não é convertido (pendência conhecida) e fica como o <MinorLoss> do arquivo, se existir.
+    report.warn('o K de perda de carga dos lados do trocador não veio do DWSIM (as quedas de pressão por lado não são convertidas); confira a perda de carga no GAAP.');
+
     return {
         temperaturaServicoC: tempServico,
         areaM2: Math.max(0.01, areaM2),
         uaWPorK: Math.max(10, ua),
         perdaLocalK: Math.max(0, perdaK),
         efetividadeMaxima,
+        fatorF,
         tipoPerfilGrafico: 'position'
     };
 }
@@ -1466,15 +1781,23 @@ function defaultTagFor(gaapType, dwsimType = '') {
     }
 }
 
-function extractPropertiesFor(gaapType, simObj, gObj = null, simObjects = null) {
+function extractPropertiesFor(gaapType, simObj, gObj = null, simObjects = null, context = {}) {
     const element = simObj?.element || null;
     const dwsimType = gObj?.objectType || simObj?.type || '';
-    if (gaapType === 'pump') return pumpParameters(element, pumpStreamFlowM3s(gObj, simObjects));
-    if (gaapType === 'valve') return valveParameters(element);
-    if (gaapType === 'tank') return tankParameters(element, gObj?.name, simObjects, gObj?.tag, tankStreamPressurePa(gObj, simObjects));
-    if (gaapType === 'heat_exchanger') return heatExchangerParameters(element, dwsimType);
-    if (gaapType === 'source') return sourceParameters(element);
-    if (gaapType === 'sink') return sinkParameters(element);
+    const report = context.report || NOOP_REPORT;
+    if (gaapType === 'pump') return pumpParameters(element, pumpStreamFlowM3s(gObj, simObjects), report);
+    if (gaapType === 'valve') return valveParameters(element, report);
+    if (gaapType === 'tank') {
+        return tankParameters(element, gObj?.name, simObjects, gObj?.tag, {
+            report,
+            graphicObjects: context.graphicObjects,
+            modeloTanque: context.modeloTanque,
+            streamPressurePa: tankStreamPressurePa(gObj, simObjects)
+        });
+    }
+    if (gaapType === 'heat_exchanger') return heatExchangerParameters(element, dwsimType, report);
+    if (gaapType === 'source') return sourceParameters(element, report);
+    if (gaapType === 'sink') return sinkParameters(element, report);
     return null;
 }
 
@@ -1493,7 +1816,7 @@ function defaultPipeParams() {
  * Traduz o grafo DWSIM em um workspace snapshot GAAP.
  * Retorna { workspace, stats } onde stats contém contadores para feedback ao usuário.
  */
-export function translateDwsimToWorkspace(parsed) {
+export function translateDwsimToWorkspace(parsed, { modeloTanque = DWSIM_TANK_MODEL.ATMOSFERICO } = {}) {
     const { graphicObjects, simObjects } = parsed;
     componentIdCounter = 0;
 
@@ -1508,21 +1831,38 @@ export function translateDwsimToWorkspace(parsed) {
         skippedTypes: new Set(),
         // Canos com <Elevacao> ≠ 0: o desnível não é importado (as posições vêm do desenho do
         // DWSIM, não das elevações), então a planta fica sem esse ρgΔz.
-        ignoredElevations: []
+        ignoredElevations: [],
+        // Divergências de comportamento (mensagens prontas, com o componente no início) e propriedades
+        // ausentes no arquivo que o importador substituiu por um valor padrão.
+        warnings: [],
+        defaults: []
     };
+    const report = { warnings: stats.warnings, defaults: stats.defaults };
 
     // ---- 1. Equipamentos reais (Pump / Valve / Tank / HeatExchanger / Cooler / Heater) ----
     graphicObjects.forEach((gObj) => {
         const simObj = simObjects.get(gObj.name) || null;
         const gaapType = resolveDwsimComponentType(gObj.objectType, simObj?.type);
-        if (!gaapType) return;
-        const properties = extractPropertiesFor(gaapType, simObj, gObj, simObjects);
+        if (!gaapType) {
+            // Tipos sem equivalente (Mixer, Splitter, ReliefValve...) somem do GAAP: ficam registrados
+            // para o aviso. Correntes, canos, PID e medidor de nível têm tratamento próprio.
+            if (!isSilentDwsimObjectType(gObj.objectType || simObj?.type)) {
+                stats.skipped += 1;
+                stats.skippedTypes.add(gObj.objectType || simObj?.type || 'Desconhecido');
+            }
+            return;
+        }
+        const tag = pickDisplayTag(gObj, defaultTagFor(gaapType, gObj.objectType));
+        const properties = extractPropertiesFor(gaapType, simObj, gObj, simObjects, {
+            report: componentReport(report, tag),
+            graphicObjects,
+            modeloTanque
+        });
         if (!properties) {
             stats.skipped += 1;
             stats.skippedTypes.add(gObj.objectType);
             return;
         }
-        const tag = pickDisplayTag(gObj, defaultTagFor(gaapType, gObj.objectType));
         const id = nextComponentId();
         components.push({
             id,
@@ -1557,8 +1897,12 @@ export function translateDwsimToWorkspace(parsed) {
 
         const simObj = simObjects.get(gObj.name) || null;
         const gaapType = hasInput ? SINK_COMPONENT_TYPE : SOURCE_COMPONENT_TYPE;
-        const properties = extractPropertiesFor(gaapType, simObj, gObj, simObjects);
         const tag = pickDisplayTag(gObj, defaultTagFor(gaapType, gObj.objectType));
+        const properties = extractPropertiesFor(gaapType, simObj, gObj, simObjects, {
+            report: componentReport(report, tag),
+            graphicObjects,
+            modeloTanque
+        });
         const id = nextComponentId();
         components.push({
             id,
@@ -1581,6 +1925,7 @@ export function translateDwsimToWorkspace(parsed) {
     // (streams e pipes) até alcançar outro equipamento. Em cada caminho, coleta
     // parâmetros de qualquer Pipe encontrado.
     const visitedPairs = new Set();
+    const traversedUnsupported = new Set();
 
     const findReachableEquipment = (startName) => {
         const results = [];
@@ -1618,6 +1963,13 @@ export function translateDwsimToWorkspace(parsed) {
                         targetConnIndex
                     });
                     continue; // não atravessa o equipamento
+                }
+
+                // Equipamento sem equivalente no GAAP (Mixer, Splitter, ReliefValve...): o caminho o atravessa
+                // como se fosse um cano, então a topologia da planta fica simplificada.
+                if (!isSilentDwsimObjectType(nextGObj.objectType) && !traversedUnsupported.has(current)) {
+                    traversedUnsupported.add(current);
+                    report.warnings.push(`${nextGObj.tag || current} (${nextGObj.objectType || 'tipo desconhecido'}): equipamento sem equivalente no GAAP; as correntes que passam por ele foram ligadas direto, como se fosse um cano, e a topologia foi simplificada.`);
                 }
 
                 const newPipes = [...pipes];
@@ -2029,10 +2381,10 @@ export function arrangeDwsimLayout(components, connections = []) {
  * Importa um arquivo DWSIM, criando componentes e conexões no engine.
  * Usa restoreWorkspaceSnapshot para reaproveitar toda a maquinaria de undo/redo.
  */
-export async function importDwsimDocument(engine, file, { undoManager } = {}) {
+export async function importDwsimDocument(engine, file, { undoManager, modeloTanque } = {}) {
     const xmlText = await readDwsimFile(file);
     const parsed = parseDwsimXml(xmlText);
-    const { workspace, stats } = translateDwsimToWorkspace(parsed);
+    const { workspace, stats } = translateDwsimToWorkspace(parsed, { modeloTanque });
 
     if (workspace.components.length === 0) {
         return { workspace, stats, restored: false };

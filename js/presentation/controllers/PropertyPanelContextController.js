@@ -8,6 +8,8 @@ export function createPropertyPanelContextStore({
     let activeContextKey = 'default';
 
     function getConnectionContextKey(connection) {
+        // Canos paralelos (mesmo origem->destino) têm ids distintos e não compartilham abas nem rolagem.
+        if (connection?.id) return `connection:${connection.id}`;
         const sourceId = connection?.sourceId || 'src';
         const targetId = connection?.targetId || 'dst';
         return `connection:${sourceId}->${targetId}`;

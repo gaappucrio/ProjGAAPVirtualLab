@@ -36,6 +36,10 @@
             <button id="btn-import-dwsim" class="toolbar-toggle import-dwsim-button" type="button" title="Importa uma simulação do DWSIM (.dwxmz ou .dwxm)." style="display:inline-flex; align-items:center; gap:8px; padding:8px 12px; border:1px solid #dfe6e9; border-radius:999px; background:#f8fbfc; color:#2c3e50; font-size:13px; font-weight:700; cursor:pointer; user-select:none;">
                 <span>Importar DWSIM</span>
             </button>
+            <label id="label-import-dwsim-passante" class="toolbar-toggle" for="toggle-import-dwsim-passante" title="Vale para a próxima importação do DWSIM. Desligado (padrão): o tanque entra atmosférico, como no DWSIM dinâmico. Ligado: entra como vaso fechado passante, como no DWSIM estacionário (a pressão de saída é a de entrada; deixe &quot;Tanque real&quot; desligado)." style="display:inline-flex; align-items:center; gap:8px; padding:8px 12px; border:1px solid #dfe6e9; border-radius:999px; background:#f8fbfc; color:#2c3e50; font-size:13px; font-weight:700; cursor:pointer; user-select:none;">
+                <input type="checkbox" id="toggle-import-dwsim-passante">
+                <span>Tanque passante</span>
+            </label>
             <input type="file" id="input-import-dwsim" accept=".dwxmz,.dwxm,application/zip,application/xml,text/xml" hidden>
             <input type="file" id="input-import-flowchart" accept=".json,.gaap-flow.json,application/json" hidden>
             <label class="toolbar-toggle" for="toggle-language" title="Alterna os textos do laboratório entre português e inglês." style="display:inline-flex; align-items:center; gap:8px; padding:8px 12px; border:1px solid #dfe6e9; border-radius:999px; background:#f8fbfc; color:#2c3e50; font-size:13px; font-weight:700; cursor:pointer; user-select:none;">
@@ -138,6 +142,7 @@
                     <img src="assets/components/gaap_heat_exchanger_icon.png" alt="Trocador de calor" class="palette-icon">
                     <span><b>Trocador de Calor</b></span>
                 </div>
+
             </div>
         </div>
 
@@ -152,7 +157,7 @@
                 </div>
 
                 <div class="toolbar-config" style="display:flex; align-items:center; gap:10px; margin-left:auto; flex-wrap:wrap; justify-content:flex-end;">
-                    <label class="toolbar-toggle" for="toggle-relative-height" style="display:inline-flex; align-items:center; gap:8px; padding:8px 12px; border:1px solid #dfe6e9; border-radius:999px; background:#f8fbfc; color:#2c3e50; font-size:13px; font-weight:700; cursor:pointer; user-select:none;">
+                    <label class="toolbar-toggle" for="toggle-relative-height" title="Com a Altura relativa ligada, o desnível entre as portas (80 px = 1 m) entra no cálculo da pressão e da vazão." style="display:inline-flex; align-items:center; gap:8px; padding:8px 12px; border:1px solid #dfe6e9; border-radius:999px; background:#f8fbfc; color:#2c3e50; font-size:13px; font-weight:700; cursor:pointer; user-select:none;">
                         <input type="checkbox" id="toggle-relative-height">
                         <span>Altura relativa</span>
                     </label>

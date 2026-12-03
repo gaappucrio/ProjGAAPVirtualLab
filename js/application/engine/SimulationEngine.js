@@ -87,6 +87,7 @@ export class SistemaSimulacao extends Observable {
         this.selectedComponent = null;
         this.selectedConnection = null;
         this.usarAlturaRelativa = false;
+        this._animationLoopActive = false;
     }
 
     get velocidade() {
@@ -103,6 +104,22 @@ export class SistemaSimulacao extends Observable {
 
     set usarAlturaRelativa(value) {
         this.configStore.usarAlturaRelativa = value !== false;
+    }
+
+    get usarNpshaRealista() {
+        return this.configStore.usarNpshaRealista === true;
+    }
+
+    set usarNpshaRealista(value) {
+        this.configStore.usarNpshaRealista = value === true;
+    }
+
+    get usarAtuadorBancadaReal() {
+        return this.configStore.usarAtuadorBancadaReal === true;
+    }
+
+    set usarAtuadorBancadaReal(value) {
+        this.configStore.usarAtuadorBancadaReal = value === true;
     }
 
     get usarTanqueReal() {
@@ -159,6 +176,7 @@ export class SistemaSimulacao extends Observable {
             isRunning: this.isRunning,
             fluidoOperante: this.fluidoOperante,
             usarAlturaRelativa: this.usarAlturaRelativa,
+            usarAtuadorBancadaReal: this.usarAtuadorBancadaReal,
             usarTanqueReal: this.usarTanqueReal,
             elapsedTime: this.elapsedTime,
             queries: {
@@ -274,9 +292,15 @@ export class SistemaSimulacao extends Observable {
     }
 
     start() {
+        // Idempotente: com o laço ativo, uma segunda chamada não agenda outro rAF (o tempo andaria em dobro).
+        // Parar e religar antes do próximo quadro também reaproveita o rAF ainda pendente.
+        if (this.isRunning && this._animationLoopActive) return;
         this.isRunning = true;
         this.lastTime = performance.now();
-        requestAnimationFrame(this.tick.bind(this));
+        if (!this._animationLoopActive) {
+            this._animationLoopActive = true;
+            requestAnimationFrame(this.tick.bind(this));
+        }
         this.notify(EngineEventPayloads.motorState(true));
     }
 
@@ -316,7 +340,12 @@ export class SistemaSimulacao extends Observable {
     }
 
     notifySimulationConfig() {
-        this.notify(EngineEventPayloads.simulationConfig(this.usarAlturaRelativa, this.usarTanqueReal));
+        this.notify(EngineEventPayloads.simulationConfig(
+            this.usarAlturaRelativa,
+            this.usarNpshaRealista,
+            this.usarAtuadorBancadaReal,
+            this.usarTanqueReal
+        ));
     }
 
     // Troca o modelo do vaso fechado (passante do DWSIM × colchão de gás). As pressões e vazões do
@@ -331,8 +360,25 @@ export class SistemaSimulacao extends Observable {
         this.notifySimulationConfig();
     }
 
+    // Só o solver lê a flag; não há estado dinâmico a reiniciar.
+    setUsarNpshaRealista(ativo) {
+        this.usarNpshaRealista = ativo === true;
+        this.notifySimulationConfig();
+    }
+
+    // Ao trocar de modelo, o estado efetivo dos atuadores vai direto ao comando atual
+    // (a válvula ainda respeita o atraso do atuador).
+    setUsarAtuadorBancadaReal(ativo) {
+        this.usarAtuadorBancadaReal = ativo === true;
+        this.componentes.forEach((component) => component.sincronizarAtuadorComComando?.());
+        this.notifySimulationConfig();
+    }
+
     tick(timestamp) {
-        if (!this.isRunning) return;
+        if (!this.isRunning) {
+            this._animationLoopActive = false;
+            return;
+        }
 
         this.tickPipeline.run(timestamp);
         requestAnimationFrame(this.tick.bind(this));

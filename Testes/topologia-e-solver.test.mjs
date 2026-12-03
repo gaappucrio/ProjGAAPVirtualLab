@@ -12,7 +12,7 @@ import { FonteLogica } from '../js/domain/components/FonteLogica.js';
 import { TanqueLogico } from '../js/domain/components/TanqueLogico.js';
 import { TrocadorCalorLogico } from '../js/domain/components/TrocadorCalorLogico.js';
 import { ValvulaLogica } from '../js/domain/components/ValvulaLogica.js';
-import { buildNetworkDiagnosticState } from '../js/presentation/controllers/NetworkDiagnosticsController.js';
+import { buildNetworkDiagnosticState, describeSolverDiagnostics } from '../js/presentation/controllers/NetworkDiagnosticsController.js';
 
 const DOMAIN_ROOT = path.resolve('js/domain');
 
@@ -1775,8 +1775,10 @@ test('rastreamento de temperatura do fluido propaga ao longo da rede completa', 
 
     assert.ok(s1.flowLps > 0, 'Cano 1 deve escoar');
     assert.equal(s1.fluid.temperatura, 25, 'Temperatura antes do trocador deve ser da fonte (25°C)');
-    assert.equal(s2.fluid.temperatura, 25, 'Temperatura na bomba deve ser 25°C');
-    assert.equal(s3.fluid.temperatura, 25, 'Temperatura na válvula deve ser 25°C');
+    // A bomba aquece o fluido em ΔP/(ρ·cp) (como o DWSIM); aqui ela opera no fim da curva (vazão = qMax),
+    // com ΔP ≈ 0 e aquecimento desprezível, não exatamente zero.
+    assert.ok(Math.abs(s2.fluid.temperatura - 25) < 1e-6, `Temperatura na bomba deve ser 25°C: ${s2.fluid.temperatura}`);
+    assert.ok(Math.abs(s3.fluid.temperatura - 25) < 1e-6, `Temperatura na válvula deve ser 25°C: ${s3.fluid.temperatura}`);
     // Com a vazão real da bomba (alta), o NTU é baixo e o aquecimento é de poucos graus; o que importa
     // é que a temperatura de saída do trocador chegue exatamente ao cano seguinte.
     assert.ok(s4.fluid.temperatura > 25, `Fluido apos trocador deve estar aquecido: ${s4.fluid.temperatura}°C`);
@@ -2305,4 +2307,200 @@ test('ramos planos: norma minima com Q >= 0 bate a forca bruta em grafos aleator
         });
         assert.ok(norma <= melhor + 1e-6, `caso ${caso}: norma ${norma} acima do ótimo ${melhor} (${JSON.stringify(ramos)} ${vazoes})`);
     }
+});
+
+// ---------------------------------------------------------------------------
+// Ciclo limite no conjunto ativo (duas fontes com teto na sucção da mesma bomba)
+// ---------------------------------------------------------------------------
+
+function montarDuasFontesNaMesmaBomba({ p0 = 0, c0 = 2, p1 = 0.5, c1 = 2, vazaoNominal = 10, pressaoMaxima = 1 } = {}) {
+    const engine = createEngine();
+    const f0 = new FonteLogica('F0-ciclo', 'F0', 0, 0);
+    const f1 = new FonteLogica('F1-ciclo', 'F1', 0, 100);
+    const bomba = new BombaLogica('P-ciclo', 'P', 100, 50);
+    const tanque = new TanqueLogico('T-ciclo', 'T', 200, 50);
+    f0.pressaoFonteBar = p0;
+    f0.vazaoMaxima = c0;
+    f1.pressaoFonteBar = p1;
+    f1.vazaoMaxima = c1;
+    bomba.vazaoNominal = vazaoNominal;
+    bomba.pressaoMaxima = pressaoMaxima;
+    bomba.grauAcionamento = 100;
+    bomba.acionamentoEfetivo = 100;
+    tanque.tipoTanque = 'atmosferico';
+    tanque.volumeAtual = 0;
+    tanque.capacidadeMaxima = 1000;
+    tanque.alturaUtilMetros = 2.4;
+    [f0, f1, bomba, tanque].forEach((c) => engine.add(c));
+    const conexoes = [[f0, bomba], [f1, bomba], [bomba, tanque]].map(([origem, destino]) => {
+        origem.conectarSaida(destino);
+        const conexao = new ConnectionModel({ sourceId: origem.id, targetId: destino.id });
+        engine.addConnection(conexao);
+        return conexao;
+    });
+    return { engine, f0, f1, bomba, tanque, conexoes, tetoSomadoLps: c0 + c1 };
+}
+
+test('duas fontes com teto na succao da mesma bomba: nenhum cano passa do teto somado e a massa fecha, sem aviso', () => {
+    const casos = [
+        // O repro original: tetos de 2 L/s e bomba de ~1 bar.
+        { nome: 'tetos de 2 L/s, bomba de 1 bar', config: { p0: 0, c0: 2, p1: 0.5, c1: 2 }, dts: [0.1, 1 / 60] },
+        // Teto somado (5,5) acima do fim da curva da bomba (5 L/s): o estado ativo ciclava com período 3
+        // e o último passe devolvia ~500 mil L/s num cano.
+        { nome: 'teto somado acima do fim da curva', config: { p0: 0, c0: 5, p1: 1, c1: 0.5, vazaoNominal: 5, pressaoMaxima: 10 }, dts: [0.1, 0.02, 0.5] }
+    ];
+    casos.forEach(({ nome, config, dts }) => {
+        dts.forEach((dt) => {
+            const { engine, conexoes, tetoSomadoLps } = montarDuasFontesNaMesmaBomba(config);
+            const ocorrenciasAntes = engine.getSolverMetrics().maxIterationsHit;
+            for (let tick = 0; tick < 30; tick += 1) {
+                engine.tickPipeline.advance(dt);
+                const metricas = engine.getSolverMetrics();
+                conexoes.forEach((conexao) => {
+                    const vazao = engine.getConnectionState(conexao).flowLps;
+                    assert.ok(vazao <= tetoSomadoLps + 1e-6, `${nome} (dt ${dt}), tick ${tick}: cano com ${vazao} L/s > teto somado ${tetoSomadoLps}`);
+                });
+                assert.ok(metricas.lastError < 1e-6, `${nome} (dt ${dt}), tick ${tick}: massa fecha (${metricas.lastError})`);
+                assert.ok(
+                    !metricas.lastDiagnostics.some((d) => d.code === 'global_status_not_settled'),
+                    `${nome} (dt ${dt}), tick ${tick}: conjunto ativo assenta`
+                );
+            }
+            assert.equal(engine.getSolverMetrics().maxIterationsHit, ocorrenciasAntes, `${nome} (dt ${dt}): sem chamadas no limite`);
+        });
+    });
+
+    // Com o teto somado acima do fim da curva, a solução física é a F1 (mais pressão) no teto e a F0
+    // completando o que a bomba move no fim da curva: 0,5 + 4,5 = 5 L/s.
+    const { engine, conexoes } = montarDuasFontesNaMesmaBomba(casos[1].config);
+    for (let tick = 0; tick < 5; tick += 1) engine.tickPipeline.advance(0.1);
+    aproximadamente(engine.getConnectionState(conexoes[0]).flowLps, 4.5, 1e-3, 'Vazao da F0');
+    aproximadamente(engine.getConnectionState(conexoes[1]).flowLps, 0.5, 1e-3, 'Vazao da F1 (no teto)');
+    aproximadamente(engine.getConnectionState(conexoes[2]).flowLps, 5, 1e-3, 'Vazao da bomba (fim da curva)');
+});
+
+test('conjunto ativo que cicla: resolve o estado visitado de menor violacao, avisa e conta no maxIterationsHit', () => {
+    const engine = createEngine();
+    const fonte = new FonteLogica('F-ciclo-forcado', 'F', 0, 0);
+    const dreno = new DrenoLogico('D-ciclo-forcado', 'D', 100, 0);
+    fonte.pressaoFonteBar = 0.001;
+    fonte.vazaoMaxima = 2;
+    dreno.pressaoSaidaBar = 0;
+    [fonte, dreno].forEach((c) => engine.add(c));
+    fonte.conectarSaida(dreno);
+    const conexao = new ConnectionModel({ sourceId: fonte.id, targetId: dreno.id, comprimentoM: 10, diameterM: 0.05 });
+    engine.addConnection(conexao);
+    engine.resolveHydraulicNetwork(0);
+    const vazaoNatural = engine.getConnectionState(conexao).flowLps;
+    assert.ok(vazaoNatural > 0 && vazaoNatural < 2, `Vazao natural abaixo do teto: ${vazaoNatural}`);
+
+    // Pior caso forçado: a cada passe o nó da fonte alterna entre pressão fixa (estado bom) e um teto
+    // imposto de 10 L/s (5× o teto da fonte). O período é 2: a assinatura repete no terceiro passe.
+    const solver = engine.globalHydraulicSolver;
+    let chamadas = 0;
+    solver.updateStatuses = (network, flows, pressures, nodeState) => {
+        chamadas += 1;
+        const no = network.nodes.get(`${fonte.id}:out`);
+        const estado = nodeState.get(no.id);
+        if (chamadas % 2 === 1) {
+            estado.capped = true;
+            estado.fixed = false;
+            estado.injectionLps = 10;
+        } else {
+            estado.capped = false;
+            estado.fixed = true;
+            estado.pressureBar = no.fixedPressureBar;
+            estado.injectionLps = 0;
+        }
+        return true;
+    };
+    const ocorrenciasAntes = solver.getMetrics().maxIterationsHit;
+    engine.resolveHydraulicNetwork(0);
+
+    const metricas = solver.getMetrics();
+    const aviso = metricas.lastDiagnostics.find((d) => d.code === 'global_status_not_settled');
+    assert.ok(aviso, 'Aviso de estados sem estabilizar');
+    assert.match(aviso.message, /ciclo/);
+    assert.equal(metricas.lastStatusPasses, 3, 'Detecta a repeticao sem gastar os 12 passes');
+    assert.equal(metricas.maxIterationsHit, ocorrenciasAntes + 1, 'Conta no maxIterationsHit (o InvariantChecker enxerga)');
+    const vazao = engine.getConnectionState(conexao).flowLps;
+    assert.ok(vazao <= 2 + 1e-6, `Escolheu o estado dentro do teto, nao os 10 L/s do estado ruim: ${vazao}`);
+    aproximadamente(vazao, vazaoNatural, 1e-6, 'Vazao do estado de menor violacao');
+    assert.ok(metricas.lastError < 1e-6, `Massa e tetos fecham (${metricas.lastError})`);
+});
+
+test('residuo de massa inclui o teto das fontes: fonte de pressao fixa acima do teto nao passa em silencio', () => {
+    const engine = createEngine();
+    const fonte = new FonteLogica('F-teto-res', 'F', 0, 0);
+    // Dois drenos: com um só destino a fonte viraria um dreno monitor (o teto é aplicado no dreno).
+    const drenoA = new DrenoLogico('D-teto-res-A', 'DA', 100, 0);
+    const drenoB = new DrenoLogico('D-teto-res-B', 'DB', 100, 100);
+    fonte.pressaoFonteBar = 1;
+    fonte.vazaoMaxima = 2;
+    [fonte, drenoA, drenoB].forEach((c) => engine.add(c));
+    [drenoA, drenoB].forEach((dreno) => {
+        fonte.conectarSaida(dreno);
+        engine.addConnection(new ConnectionModel({ sourceId: fonte.id, targetId: dreno.id, comprimentoM: 1, diameterM: 0.05 }));
+    });
+    engine.tickPipeline.advance(0.1);
+
+    const solver = engine.globalHydraulicSolver;
+    const rede = solver.buildNetwork(0.1);
+    const fluxos = new Float64Array(rede.links.length);
+    const estados = new Map([...rede.nodes.values()].map((no) => [no.id, { fixed: no.fixedPressureBar !== null, pressureBar: 0, injectionLps: 0, capped: false }]));
+    // Sem vazão: nada a reportar. Com 7 L/s saindo da fonte de teto 2 L/s: o excesso (5) é o resíduo.
+    assert.equal(solver.calculateMassResidual(rede, fluxos, estados), 0);
+    fluxos[rede.links.findIndex((l) => l.kind === 'connection')] = 7;
+    aproximadamente(solver.calculateMassResidual(rede, fluxos, estados), 5, 1e-9, 'Excesso sobre o teto da fonte');
+});
+
+// ---------------------------------------------------------------------------
+// Diagnósticos do solver no banner
+// ---------------------------------------------------------------------------
+
+test('banner de diagnosticos mostra os avisos do solver, com o componente envolvido, mesmo em rede aberta', () => {
+    const redeAberta = analyzeHydraulicNetwork({ componentes: [], conexoes: [] });
+    assert.equal(buildNetworkDiagnosticState(redeAberta, []).visible, false, 'Sem avisos e rede aberta: banner oculto');
+    assert.equal(buildNetworkDiagnosticState(redeAberta).visible, false, 'O segundo argumento e opcional');
+
+    const diagnosticos = [
+        { code: 'global_not_converged', severity: 'warning', message: 'x' },
+        { code: 'global_status_not_settled', severity: 'warning', message: 'x' },
+        { code: 'pump_beyond_curve', severity: 'warning', componentTags: ['P-01'], message: 'x' },
+        { code: 'pump_beyond_curve', severity: 'warning', componentTags: ['P-02', 'P-01'], message: 'x' },
+        { code: 'global_below_vapor_pressure', severity: 'warning', componentTags: ['V-03'], message: 'x' },
+        { code: 'global_floating_reference', severity: 'warning', message: 'ja coberto pela topologia' }
+    ];
+    const estado = buildNetworkDiagnosticState(redeAberta, diagnosticos);
+    assert.equal(estado.visible, true);
+    assert.equal(estado.severity, 'warning');
+    assert.equal(estado.topologyVisible, false);
+    assert.deepEqual(estado.solverMessages.map((m) => m.code), [
+        'global_not_converged', 'global_status_not_settled', 'pump_beyond_curve', 'global_below_vapor_pressure'
+    ]);
+    const porCodigo = Object.fromEntries(estado.solverMessages.map((m) => [m.code, m.message]));
+    assert.match(porCodigo.pump_beyond_curve, /P-01, P-02/, 'Juntam-se as bombas das ocorrencias repetidas, sem duplicar');
+    assert.match(porCodigo.global_below_vapor_pressure, /V-03/);
+    assert.match(porCodigo.global_not_converged, /não convergiu/);
+    assert.match(porCodigo.global_status_not_settled, /não assentaram/);
+    assert.deepEqual(describeSolverDiagnostics([{ code: 'codigo_desconhecido' }]), []);
+});
+
+test('banner de diagnosticos acumula topologia e avisos do solver', () => {
+    const bomba = new BombaLogica('P-banner', 'P-banner', 0, 0);
+    const valvula = new ValvulaLogica('V-banner', 'V-banner', 100, 0);
+    const conexoes = [
+        new ConnectionModel({ sourceId: bomba.id, targetId: valvula.id }),
+        new ConnectionModel({ sourceId: valvula.id, targetId: bomba.id })
+    ];
+    bomba.grauAcionamento = 100;
+    bomba.acionamentoEfetivo = 100;
+    bomba.conectarSaida(valvula);
+    valvula.conectarSaida(bomba);
+    const analise = analyzeHydraulicNetwork({ componentes: [bomba, valvula], conexoes });
+    const estado = buildNetworkDiagnosticState(analise, [{ code: 'global_not_converged' }]);
+    assert.equal(estado.visible, true);
+    assert.equal(estado.topologyVisible, true, 'A malha fechada continua no banner');
+    assert.equal(estado.code, 'floating_active_closed_loop');
+    assert.equal(estado.solverMessages.length, 1);
 });

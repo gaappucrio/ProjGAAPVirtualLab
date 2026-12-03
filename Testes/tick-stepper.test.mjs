@@ -90,7 +90,7 @@ test('passo: a lista de fases do medidor corresponde aos métodos chamados por r
     pipeline.engine.steadyStateMonitor = { update: () => calls.push('steadyStateMonitor.update') };
     pipeline.engine.updatePipesVisual = () => calls.push('updatePipesVisual');
 
-    pipeline.run(16);
+    pipeline.run(16, { stepDt: 0.05 });
 
     assert.deepEqual(calls, TICK_PHASES.map(phaseKey),
         'se o pipeline mudar a ordem das fases listadas (uma fase NOVA não é detectada aqui; confira advance() à mão), atualize TICK_PHASES em js/debug/TickProfiler.js');

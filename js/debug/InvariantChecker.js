@@ -29,7 +29,7 @@ export const INVARIANT_RULES = Object.freeze({
     BALANCO_TANQUE: 'vazão registrada no tanque ≠ soma das conexões',
     VOLUME_FORA_LIMITES: 'volume do tanque fora de [0, capacidade]',
     TEMPERATURA_TROCADOR: 'temperatura de saída do trocador fora da faixa das entradas (2ª lei)',
-    SOLVER_NAO_CONVERGIU: 'solver atingiu o limite de iterações'
+    SOLVER_NAO_CONVERGIU: 'solver atingiu o limite de iterações ou de passes de estado (Newton sem convergir ou conjunto ativo que não assenta)'
 });
 
 function round(value, digits = 6) {
@@ -43,6 +43,12 @@ function flowTolerance(...flows) {
 
 function streamOfPort(portId) {
     return String(portId || '').endsWith('2') ? 2 : 1;
+}
+
+function cavityGrowthLps(component, stream = null) {
+    return Object.entries(component.estadoHidraulico?.cavidadePorPorta || {})
+        .filter(([port]) => stream === null || streamOfPort(port) === stream)
+        .reduce((sum, [, cavity]) => sum + (Number(cavity?.crescimentoLps) || 0), 0);
 }
 
 export function checkInvariants(engine, { solverHitsThisTick = 0 } = {}) {
@@ -106,7 +112,7 @@ export function checkInvariants(engine, { solverHitsThisTick = 0 } = {}) {
             [1, 2].forEach((stream) => {
                 const qIn = sumFlows(inputs.filter((connection) => streamOfPort(connection.targetEndpoint?.portId) === stream));
                 const qOut = sumFlows(outputs.filter((connection) => streamOfPort(connection.sourceEndpoint?.portId) === stream));
-                if (Math.abs(qIn - qOut) > flowTolerance(qIn, qOut)) {
+                if (Math.abs(qIn - qOut + cavityGrowthLps(component, stream)) > flowTolerance(qIn, qOut)) {
                     report('BALANCO_PASSANTE', onde, `corrente${stream}`, `corrente ${stream}: entra ${round(qIn, 4)} × sai ${round(qOut, 4)} L/s`, qIn - qOut);
                 }
             });
@@ -116,7 +122,7 @@ export function checkInvariants(engine, { solverHitsThisTick = 0 } = {}) {
 
         const qIn = sumFlows(inputs);
         const qOut = sumFlows(outputs);
-        if (Math.abs(qIn - qOut) > flowTolerance(qIn, qOut)) {
+        if (Math.abs(qIn - qOut + cavityGrowthLps(component)) > flowTolerance(qIn, qOut)) {
             report('BALANCO_PASSANTE', onde, 'vazao', `entra ${round(qIn, 4)} × sai ${round(qOut, 4)} L/s`, qIn - qOut);
         }
     });

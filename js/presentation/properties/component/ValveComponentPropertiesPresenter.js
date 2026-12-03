@@ -17,7 +17,7 @@ import {
     setValue,
     validateInputWithFeedback
 } from '../PropertyPresenterShared.js';
-import { formatMeasuredValue } from '../PropertyValueFormatters.js';
+import { displayPercent, formatMeasuredValue, parsePercentInput } from '../PropertyValueFormatters.js';
 import {
     VALVE_FLOW_COEFFICIENT_UNITS,
     VALVE_PROFILE_DEFINITIONS
@@ -160,16 +160,20 @@ export const VALVE_PROPERTIES_PRESENTER = {
             <div class="prop-group">
                 <label ${hintAttr(TOOLTIP.valveOpening)}>Abertura
                     <span style="display:flex; align-items:center; gap:2px;">
-                        <input type="number" id="val-abertura" class="val-display-input" ${hintAttr(TOOLTIP.valveOpening)} value="${Math.round(comp.grauAbertura)}" ${bloqueioAttr}> %
+                        <input type="number" id="val-abertura" class="val-display-input" ${hintAttr(TOOLTIP.valveOpening)} value="${displayPercent(comp.grauAbertura)}" step="0.1" min="0" max="100" ${bloqueioAttr}> %
                     </span>
                 </label>
-                <input type="range" id="input-abertura" min="0" max="100" value="${Math.round(comp.grauAbertura)}" ${hintAttr(TOOLTIP.valveOpening)} ${bloqueioAttr}>
+                <input type="range" id="input-abertura" min="0" max="100" step="0.1" value="${displayPercent(comp.grauAbertura)}" ${hintAttr(TOOLTIP.valveOpening)} ${bloqueioAttr}>
                 ${controladaPorSetpoint ? '<p style="margin:6px 0 0; font-size:11px; color:#c0392b;">Válvula sob controle do ponto de ajuste do tanque. O PA modula a abertura; o perfil ainda pode ser alterado na aba Avançado.</p>' : ''}
             </div>
             ${renderValveSizingAlert(comp, controladaPorSetpoint)}
             <div class="prop-group">
                 ${makeLabel('Abertura efetiva (%)', TOOLTIP.valveEffectiveOpening)}
                 <input type="text" id="disp-abertura-efetiva-valvula" ${hintAttr(TOOLTIP.valveEffectiveOpening)} value="${comp.aberturaEfetiva.toFixed(1)}" disabled>
+            </div>
+            <div class="prop-group">
+                ${makeLabel('Atraso do atuador (s)', TOOLTIP.valveActuatorDelay)}
+                <input type="number" id="input-atraso-atuador-valvula" ${hintAttr(TOOLTIP.valveActuatorDelay)} value="${comp.atrasoAtuadorS ?? 0}" step="0.1" min="0" max="600" ${bloqueioAttr}>
             </div>
             <div class="prop-group">
                 ${makeUnitLabel('Vazão atual', 'flow', TOOLTIP.valveCurrentFlow)}
@@ -273,6 +277,7 @@ export const VALVE_PROPERTIES_PRESENTER = {
         const caracteristicaInput = byId('input-caracteristica-valvula');
         const rangeabilidadeInput = byId('input-rangeabilidade-valvula');
         const cursoInput = byId('input-curso-valvula');
+        const atrasoAtuadorInput = byId('input-atraso-atuador-valvula');
         const ajusteDimensionamentoButton = byId('btn-ajustar-dimensionamento-valvula');
         const feedbackDimensionamento = byId('feedback-alerta-dimensionamento-valvula');
         const valvulaBloqueadaPorSetpoint = () => engine.isValvulaBloqueadaPorSetpoint?.(comp) === true || comp.estaControladaPorSetpoint?.() === true;
@@ -300,7 +305,7 @@ export const VALVE_PROPERTIES_PRESENTER = {
         const sincronizarBloqueioSetpoint = () => {
             const bloqueada = valvulaBloqueadaPorSetpoint();
             const bloqueioParametros = bloqueada || !perfilEhPersonalizado();
-            [slider, numInput].forEach((input) => {
+            [slider, numInput, atrasoAtuadorInput].forEach((input) => {
                 if (input) input.disabled = bloqueada;
             });
             if (perfilInput) perfilInput.disabled = false;
@@ -343,9 +348,7 @@ export const VALVE_PROPERTIES_PRESENTER = {
                 sincronizarBloqueioSetpoint();
                 return;
             }
-            let parsed = parseInt(value, 10);
-            if (Number.isNaN(parsed)) parsed = 0;
-            const clamped = Math.max(0, Math.min(100, parsed));
+            const clamped = parsePercentInput(value);
             numInput.value = clamped;
             slider.value = clamped;
             comp.setAbertura(clamped);
@@ -445,6 +448,19 @@ export const VALVE_PROPERTIES_PRESENTER = {
                 (validated) => { comp.setTempoCurso(validated); }
             );
         });
+        bind('input-atraso-atuador-valvula', 'change', (event) => {
+            if (valvulaBloqueadaPorSetpoint()) {
+                event.target.value = comp.atrasoAtuadorS ?? 0;
+                sincronizarBloqueioSetpoint();
+                return;
+            }
+            validateInputWithFeedback(
+                event.target,
+                (value, name) => InputValidator.validateNumber(value, 0, 600, name),
+                'Atraso do atuador',
+                (validated) => { comp.setAtrasoAtuador(validated); }
+            );
+        });
         bind('btn-ajustar-dimensionamento-valvula', 'click', () => {
             const resultado = comp.aplicarAjusteDimensionamento?.();
             if (feedbackDimensionamento) {
@@ -473,6 +489,7 @@ export const VALVE_PROPERTIES_PRESENTER = {
                 }
                 if (rangeabilidadeInput && !isActive(rangeabilidadeInput)) rangeabilidadeInput.value = comp.rangeabilidade;
                 if (cursoInput && !isActive(cursoInput)) cursoInput.value = comp.tempoCursoSegundos;
+                if (atrasoAtuadorInput && !isActive(atrasoAtuadorInput)) atrasoAtuadorInput.value = comp.atrasoAtuadorS ?? 0;
                 if (ajusteDimensionamentoButton) {
                     const diagnostico = comp.getDiagnosticoDimensionamento?.();
                     ajusteDimensionamentoButton.disabled = valvulaBloqueadaPorSetpoint() || !diagnostico?.aplicavel;

@@ -33,6 +33,8 @@ import {
     valueOf
 } from '../PropertyPresenterShared.js';
 import { resolveSinkPressureProfile } from '../../monitoring/SinkPressureProfile.js';
+import { collectEditedFieldValues } from '../../validation/InputValidator.js';
+import { VALIDATION_LIMITS } from '../../validation/ValidationLimits.js';
 import { bindNozzleGeometryFields, renderNozzleGeometryFields } from './NozzleGeometryFields.js';
 
 function ensureSourceFluid(comp) {
@@ -189,7 +191,7 @@ function renderSourceFluidFields(comp) {
         </div>
         <div class="prop-group">
             ${makeUnitLabel('Pressão de Vapor', 'pressureBaseAbs', TOOLTIPS.fluido.pressaoVapor)}
-            <input type="number" id="input-source-fluid-vapor" title="${TOOLTIPS.fluido.pressaoVapor}" value="${campos['input-source-fluid-vapor']}" step="${displayStep('pressureBaseAbs', 0.001)}" min="${displayBound('pressureBaseAbs', 0.0001)}" max="${displayBound('pressureBaseAbs', 5)}">
+            <input type="number" id="input-source-fluid-vapor" title="${TOOLTIPS.fluido.pressaoVapor}" value="${campos['input-source-fluid-vapor']}" step="${displayStep('pressureBaseAbs', 0.001)}" min="${displayBound('pressureBaseAbs', 0.0001)}" max="${displayBound('pressureBaseAbs', VALIDATION_LIMITS.vaporPressureBar.max)}">
         </div>
         <div class="prop-group">
             ${makeUnitLabel('Pressão Atmosférica', 'pressureBaseAbs', TOOLTIPS.fluido.pressaoAtmosferica)}
@@ -221,74 +223,46 @@ function applySourceFluidFromInputs(comp) {
     const inputVapor = byId('input-source-fluid-vapor');
     const inputAtm = byId('input-source-fluid-atm');
 
-    const densityResult = InputValidator.validateDensity(inputDensity.value, 'Densidade');
-    if (!densityResult.valid) {
-        showInputError(inputDensity, densityResult.error);
-        return;
-    }
-    clearInputError(inputDensity);
-
-    const viscosityResult = InputValidator.validateViscosity(inputViscosity.value, 'Viscosidade');
-    if (!viscosityResult.valid) {
-        showInputError(inputViscosity, viscosityResult.error);
-        return;
-    }
-    clearInputError(inputViscosity);
-
-    const specificHeatResult = InputValidator.validateNumber(inputSpecificHeat.value, 500, 10000, 'Calor específico');
-    if (!specificHeatResult.valid) {
-        showInputError(inputSpecificHeat, specificHeatResult.error);
-        return;
-    }
-    clearInputError(inputSpecificHeat);
-
-    const temperatureResult = InputValidator.validateNumber(
-        temperatureInputValue('input-source-fluid-temp', NaN),
-        -20,
-        200,
-        'Temperatura'
-    );
-    if (!temperatureResult.valid) {
-        showInputError(inputTemp, temperatureResult.error);
-        return;
-    }
-    clearInputError(inputTemp);
-
-    const vaporResult = InputValidator.validatePressure(
-        pressureInputValue('input-source-fluid-vapor', NaN),
-        5,
-        'Pressão de Vapor'
-    );
-    if (!vaporResult.valid) {
-        showInputError(inputVapor, vaporResult.error);
-        return;
-    }
-    clearInputError(inputVapor);
-
-    const atmResult = InputValidator.validatePressure(
-        pressureInputValue('input-source-fluid-atm', NaN),
-        2,
-        'Pressão Atmosférica'
-    );
-    if (!atmResult.valid) {
-        showInputError(inputAtm, atmResult.error);
-        return;
-    }
-    clearInputError(inputAtm);
-
-    // Só vai ao domínio o que o aluno editou. O resto fica como está (cp, Patm, nome) ou é recalculado
-    // na nova temperatura (ρ, μ, Pv). Reenviar o texto da tela arredondaria valores: 25 °C exibido como
-    // 298,1 K voltava como 24,95 °C, e Patm 1,01325 virava 1,013.
+    // Só vai ao domínio (e só é validado) o que o aluno editou. O resto fica como está (cp, Patm, nome) ou
+    // é recalculado na nova temperatura (ρ, μ, Pv). Reenviar o texto da tela arredondaria valores: 25 °C
+    // exibido como 298,1 K voltava como 24,95 °C, e Patm 1,01325 virava 1,013. Validar campos intactos
+    // bloquearia a edição de um fluido importado com ρ ou Pv fora da faixa da interface.
     const inputName = byId('input-source-fluid-name');
-    const edited = (input) => Boolean(input) && input.value !== input.defaultValue;
+    const { values, errors } = collectEditedFieldValues([
+        { key: 'densidade', input: inputDensity, validate: () => InputValidator.validateDensity(inputDensity.value, 'Densidade') },
+        { key: 'viscosidadeDinamicaPaS', input: inputViscosity, validate: () => InputValidator.validateViscosity(inputViscosity.value, 'Viscosidade') },
+        { key: 'calorEspecificoJkgK', input: inputSpecificHeat, validate: () => InputValidator.validateNumber(inputSpecificHeat.value, 500, 10000, 'Calor específico') },
+        {
+            key: 'temperatura',
+            input: inputTemp,
+            validate: () => InputValidator.validateNumber(temperatureInputValue('input-source-fluid-temp', NaN), -20, 200, 'Temperatura', 'temperature')
+        },
+        {
+            key: 'pressaoVaporBar',
+            input: inputVapor,
+            validate: () => InputValidator.validateNumber(
+                pressureInputValue('input-source-fluid-vapor', NaN),
+                VALIDATION_LIMITS.vaporPressureBar.min,
+                VALIDATION_LIMITS.vaporPressureBar.max,
+                'Pressão de Vapor',
+                'pressureBaseAbs'
+            )
+        },
+        {
+            key: 'pressaoAtmosfericaBar',
+            input: inputAtm,
+            validate: () => InputValidator.validatePressure(pressureInputValue('input-source-fluid-atm', NaN), 2, 'Pressão Atmosférica', 'pressureBaseAbs')
+        }
+    ]);
+    [inputDensity, inputViscosity, inputSpecificHeat, inputTemp, inputVapor, inputAtm].forEach((input) => {
+        if (input) clearInputError(input);
+    });
+    errors.forEach(({ input, error }) => showInputError(input, error));
+    if (errors.length > 0) return;
+
     const dados = {
-        ...(edited(inputName) ? { nome: InputValidator.sanitizeText(inputName.value, 50) } : {}),
-        ...(edited(inputTemp) ? { temperatura: temperatureResult.value } : {}),
-        ...(edited(inputSpecificHeat) ? { calorEspecificoJkgK: specificHeatResult.value } : {}),
-        ...(edited(inputAtm) ? { pressaoAtmosfericaBar: atmResult.value } : {}),
-        ...(edited(inputDensity) ? { densidade: densityResult.value } : {}),
-        ...(edited(inputViscosity) ? { viscosidadeDinamicaPaS: viscosityResult.value } : {}),
-        ...(edited(inputVapor) ? { pressaoVaporBar: vaporResult.value } : {})
+        ...(inputName && inputName.value !== inputName.defaultValue ? { nome: InputValidator.sanitizeText(inputName.value, 50) } : {}),
+        ...values
     };
     if (Object.keys(dados).length === 0) return;
 
@@ -376,11 +350,11 @@ export const SOURCE_PROPERTIES_PRESENTER = {
         const basicContent = `
             <div class="prop-group">
                 ${makeUnitLabel('Pressão de alimentação', 'pressure', TOOLTIP.sourcePressure)}
-                <input type="number" id="input-pressao-fonte" ${hintAttr(TOOLTIP.sourcePressure)} value="${displayEditableUnitValue('pressure', comp.pressaoFonteBar, 3)}" step="${displayStep('pressure', 0.01)}" min="${displayBound('pressure', -sourceAtmosphericBar(comp))}" max="${displayBound('pressure', 20)}">
+                <input type="number" id="input-pressao-fonte" ${hintAttr(TOOLTIP.sourcePressure)} value="${displayEditableUnitValue('pressure', comp.pressaoFonteBar, 3)}" step="${displayStep('pressure', 0.01)}" min="${displayBound('pressure', -sourceAtmosphericBar(comp))}" max="${displayBound('pressure', VALIDATION_LIMITS.sourcePressureBarG.max)}">
             </div>
             <div class="prop-group">
                 ${makeUnitLabel('Vazão máxima', 'flow', TOOLTIP.sourceFlow)}
-                <input type="number" id="input-vazao-fonte-max" ${hintAttr(TOOLTIP.sourceFlow)} value="${displayEditableUnitValue('flow', comp.vazaoMaxima, 3)}" step="${displayStep('flow', 1)}" min="${displayBound('flow', 1)}" max="${displayBound('flow', 500)}">
+                <input type="number" id="input-vazao-fonte-max" ${hintAttr(TOOLTIP.sourceFlow)} value="${displayEditableUnitValue('flow', comp.vazaoMaxima, 3)}" step="${displayStep('flow', 1)}" min="${displayBound('flow', VALIDATION_LIMITS.sourceFlowLps.min)}" max="${displayBound('flow', VALIDATION_LIMITS.sourceFlowLps.max)}">
             </div>
             <div class="prop-group">
                 ${makeUnitLabel('Vazão atual', 'flow', TOOLTIP.sourceCurrentFlow)}
@@ -402,7 +376,7 @@ export const SOURCE_PROPERTIES_PRESENTER = {
         bind('input-pressao-fonte', 'change', () => {
             validateInputWithFeedback(
                 inputPressure,
-                (value, name) => InputValidator.validateGaugePressure(baseFromDisplay('pressure', value), 20, name, sourceAtmosphericBar(comp)),
+                (value, name) => InputValidator.validateGaugePressure(baseFromDisplay('pressure', value), VALIDATION_LIMITS.sourcePressureBarG.max, name, sourceAtmosphericBar(comp), 'pressure'),
                 'Pressão da fonte',
                 (value) => { comp.pressaoFonteBar = value; }
             );
@@ -411,7 +385,7 @@ export const SOURCE_PROPERTIES_PRESENTER = {
         bind('input-vazao-fonte-max', 'change', () => {
             validateInputWithFeedback(
                 inputFlow,
-                (value, name) => InputValidator.validateFlow(baseFromDisplay('flow', value), 500, name),
+                (value, name) => InputValidator.validateFlow(baseFromDisplay('flow', value), VALIDATION_LIMITS.sourceFlowLps.max, name, 'flow'),
                 'Vazão máxima',
                 (value) => { comp.vazaoMaxima = value; }
             );
@@ -437,7 +411,7 @@ export const SINK_PROPERTIES_PRESENTER = {
             </div>
             <div class="prop-group">
                 ${makeUnitLabel('Contrapressão imposta', 'pressure', TOOLTIP.sinkPressure)}
-                <input type="number" id="input-pressao-dreno" ${hintAttr(TOOLTIP.sinkPressure)} value="${displayEditableUnitValue('pressure', comp.pressaoSaidaBar, 3)}" step="${displayStep('pressure', 0.01)}" min="${displayBound('pressure', -DEFAULT_ATMOSPHERIC_PRESSURE_BAR)}" max="${displayBound('pressure', 10)}">
+                <input type="number" id="input-pressao-dreno" ${hintAttr(TOOLTIP.sinkPressure)} value="${displayEditableUnitValue('pressure', comp.pressaoSaidaBar, 3)}" step="${displayStep('pressure', 0.01)}" min="${displayBound('pressure', -DEFAULT_ATMOSPHERIC_PRESSURE_BAR)}" max="${displayBound('pressure', VALIDATION_LIMITS.sinkPressureBarG.max)}">
             </div>
             <div class="prop-group">
                 ${makeUnitLabel('Vazão recebida', 'flow', TOOLTIP.sinkCurrentFlow)}
@@ -481,7 +455,7 @@ export const SINK_PROPERTIES_PRESENTER = {
         bind('input-pressao-dreno', 'change', () => {
             validateInputWithFeedback(
                 inputPressure,
-                (value, name) => InputValidator.validateGaugePressure(baseFromDisplay('pressure', value), 10, name),
+                (value, name) => InputValidator.validateGaugePressure(baseFromDisplay('pressure', value), VALIDATION_LIMITS.sinkPressureBarG.max, name, undefined, 'pressure'),
                 'Contrapressão da saída',
                 (value) => {
                     comp.pressaoSaidaBar = value;

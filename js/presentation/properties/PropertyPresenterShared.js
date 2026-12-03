@@ -1,6 +1,6 @@
 import { ComponentEventPayloads, EngineEventPayloads } from '../../application/events/EventPayloads.js';
 import { COMPONENT_EVENTS } from '../../application/events/EventTypes.js';
-import { InputValidator, clearInputError, parseStrictNumber, showInputError } from '../validation/InputValidator.js';
+import { InputValidator, clearInputError, showInputError } from '../validation/InputValidator.js';
 import { getPresentationEngine } from '../context/PresentationEngineContext.js';
 import { renderPropertyTabs } from './PropertyTabs.js';
 import { TOOLTIPS } from './PropertyTooltips.js';
@@ -13,10 +13,16 @@ import {
 } from './PropertyDomAdapter.js';
 import {
     formatUnitValue,
-    getUnitSymbol,
-    toBaseValue,
-    toDisplayValue
+    getUnitSymbol
 } from '../units/DisplayUnits.js';
+import {
+    displayBound,
+    displayEditableUnitValue,
+    displayPercent,
+    displayStep,
+    parsePercentInput,
+    rawBaseValue
+} from './PropertyValueFormatters.js';
 
 import { bindCustomSelect, renderCustomSelectHtml } from './CustomSelect.js';
 
@@ -36,21 +42,16 @@ const escapeAttr = (value) => escapeHtml(value);
 export const hintAttr = (text) => `title="${escapeAttr(text)}"`;
 export const makeLabel = (text, hint) => `<label ${hintAttr(hint)}>${text}</label>`;
 export const makeUnitLabel = (text, category, hint) => makeLabel(`${text} (${getUnitSymbol(category)})`, hint);
+// Formatadores de campos de unidade: fonte única em PropertyValueFormatters (casas por unidade e >= 4 algarismos significativos).
 export const displayUnitValue = (category, baseValue, digits = null) => formatUnitValue(category, baseValue, digits);
-export const displayEditableUnitValue = (category, baseValue, digits = 3) => {
-    const displayValue = toDisplayValue(category, baseValue);
-    if (!Number.isFinite(displayValue)) return '';
-    return Number(displayValue.toFixed(digits));
+export {
+    displayBound,
+    displayEditableUnitValue,
+    displayPercent,
+    displayStep,
+    parsePercentInput
 };
-export const displayBound = (category, baseValue, digits = 3) => Number(toDisplayValue(category, baseValue).toFixed(digits));
-// O passo é uma diferença: tira o deslocamento da unidade (Patm em kPa abs, 273,15 em K, 32 em °F).
-export const displayStep = (category, baseStep, digits = 6) => Math.max(Number((toDisplayValue(category, baseStep) - toDisplayValue(category, 0)).toFixed(digits)), Number.EPSILON);
-export const baseFromDisplay = (category, rawValue, fallback = NaN) => {
-    const displayValue = parseStrictNumber(rawValue);
-    if (!Number.isFinite(displayValue)) return fallback;
-    const converted = toBaseValue(category, displayValue);
-    return Number.isFinite(converted) ? converted : fallback;
-};
+export const baseFromDisplay = rawBaseValue;
 export const notifyPanelRefresh = () => getPresentationEngine().notify(EngineEventPayloads.panelUpdate(0));
 
 export const validateInputWithFeedback = (inputElement, validatorFn, fieldName, onSuccess, fallback) => {

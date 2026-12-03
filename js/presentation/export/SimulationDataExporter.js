@@ -23,7 +23,42 @@ const EXPORT_METADATA_COLUMNS = [
     'Regime permanente desde (s)'
 ];
 
-const COMPONENT_COLUMNS = [
+// Tipo de cada coluna de pressão em bar, declarado explicitamente (sem inferir pelo nome da coluna):
+// 'gauge' = manométrica (segue a unidade de pressão escolhida), 'absolute' = absoluta já na base
+// (vapor e atmosférica: só o fator da unidade, rótulo "abs") e 'difference' = ΔP/carga (só o fator).
+export const PRESSURE_COLUMN_KINDS = Object.freeze({
+    'Pressão de entrada atual (bar)': 'gauge',
+    'Pressão de saída atual (bar)': 'gauge',
+    'Pressão de alimentação (bar)': 'gauge',
+    'Pressão de vapor (bar)': 'absolute',
+    'Pressão atmosférica (bar)': 'absolute',
+    'Pressão de descarga (bar)': 'gauge',
+    'Pressão final da rede (bar)': 'gauge',
+    'Queda na entrada da saída (bar)': 'difference',
+    'Pressão máxima da bomba (bar)': 'difference',
+    'Carga gerada (bar)': 'difference',
+    'Pressão de sucção (bar)': 'gauge',
+    'Pressão de descarga da bomba (bar)': 'gauge',
+    'Queda de pressão na válvula (bar)': 'difference',
+    'Queda de pressão no trocador (bar)': 'difference',
+    'Queda de pressão na Corrente 2 (bar)': 'difference',
+    'Pré-carga do gás (bar)': 'gauge',
+    'Pressão de alívio da PSV (bar)': 'gauge',
+    'Pressão no fundo do tanque (bar)': 'gauge',
+    'Delta P no Cano (bar)': 'difference',
+    'Perda total (bar)': 'difference',
+    'Pressão na origem (bar)': 'gauge',
+    'Pressão de chegada (bar)': 'gauge',
+    'Contrapressão (bar)': 'gauge'
+});
+
+const PRESSURE_KIND_CATEGORY = Object.freeze({
+    gauge: 'pressure',
+    absolute: 'pressureBaseAbs',
+    difference: 'pressureDiff'
+});
+
+export const COMPONENT_COLUMNS = [
     'Nome do componente',
     'Tipo do componente',
     'ID',
@@ -71,6 +106,8 @@ const COMPONENT_COLUMNS = [
     'Carga gerada (bar)',
     'Pressão de sucção (bar)',
     'Pressão de descarga da bomba (bar)',
+    'Potência hidráulica da bomba (kW)',
+    'Potência no eixo da bomba (kW)',
     'Válvula aberta',
     'Abertura desejada (%)',
     'Abertura efetiva (%)',
@@ -138,7 +175,7 @@ const COMPONENT_COLUMNS = [
     'Alerta de saturação ativo'
 ];
 
-const CONNECTION_COLUMNS = [
+export const CONNECTION_COLUMNS = [
     'Nome do Cano',
     'Componente de origem',
     'Tipo de origem',
@@ -229,6 +266,8 @@ const EXPORT_LABELS_EN = {
     'Fator de cavitação': 'Cavitation factor',
     'Tempo de rampa': 'Ramp time',
     'Carga gerada': 'Generated head',
+    'Potência hidráulica da bomba': 'Pump hydraulic power',
+    'Potência no eixo da bomba': 'Pump shaft power',
     'Pressão de sucção': 'Suction pressure',
     'Pressão de descarga da bomba': 'Pump discharge pressure',
     'Válvula aberta': 'Valve open',
@@ -419,14 +458,13 @@ function splitTrailingUnit(label) {
     };
 }
 
-function getUnitRule(column) {
+export function getUnitRule(column) {
     if (column.includes('(L/s)')) return { category: 'flow', sourceToBase: (value) => value };
     if (column.includes('(bar)')) {
-        // ΔP e carga só ganham o fator da unidade; vapor e atmosférica são absolutas na base (fator e rótulo "abs");
-        // as demais são manométricas.
-        if (/Pressão de vapor|Pressão atmosférica/.test(column)) return { category: 'pressureBaseAbs', sourceToBase: (value) => value };
-        const isDifference = /Queda|Delta P|Perda|Carga gerada|Pressão máxima da bomba/.test(column);
-        return { category: isDifference ? 'pressureDiff' : 'pressure', sourceToBase: (value) => value };
+        // Coluna de pressão sem tipo declarado em PRESSURE_COLUMN_KINDS cai em manométrica (um teste garante
+        // que toda coluna em bar das tabelas está declarada).
+        const kind = PRESSURE_COLUMN_KINDS[column] || 'gauge';
+        return { category: PRESSURE_KIND_CATEGORY[kind], sourceToBase: (value) => value };
     }
     if (column.includes('(mm)')) return { category: 'length', sourceToBase: (value) => value / 1000 };
     if (column.includes('(m)')) return { category: 'length', sourceToBase: (value) => value };
@@ -599,6 +637,8 @@ function buildComponentRow(component, engine = null) {
         row['Carga gerada (bar)'] = numberValue(component.cargaGeradaBar, 5);
         row['Pressão de sucção (bar)'] = numberValue(component.pressaoSucaoAtualBar, 5);
         row['Pressão de descarga da bomba (bar)'] = numberValue(component.pressaoDescargaAtualBar, 5);
+        row['Potência hidráulica da bomba (kW)'] = numberValue(component.getPotenciaHidraulicaKw?.(), 5);
+        row['Potência no eixo da bomba (kW)'] = numberValue(component.getPotenciaEixoKw?.(), 5);
     }
 
     if (component instanceof ValvulaLogica) {

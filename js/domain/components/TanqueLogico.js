@@ -877,6 +877,35 @@ export class TanqueLogico extends ComponenteFisico {
         this._tempoCandidatoSaturacao = 0;
     }
 
+    // Cópia serializável do estado do PI de nível (integral, último erro, derivada e repouso). Vai no
+    // snapshot de arquivo/desfazer: sem ele, ao restaurar, o 1º tick faria u = kp·e e a válvula saltaria.
+    getEstadoControleNivel() {
+        const { integral, lastError, derivative, resting } = this._levelControllerState;
+        return { integral, lastError, derivative, resting };
+    }
+
+    // Valida (números finitos, resting booleano) e aplica; ausente ou inválido volta ao estado zerado.
+    setEstadoControleNivel(estado) {
+        this.resetControlador();
+        const valido = estado
+            && typeof estado === 'object'
+            && Number.isFinite(estado.integral)
+            && Number.isFinite(estado.lastError)
+            && Number.isFinite(estado.derivative)
+            && typeof estado.resting === 'boolean';
+        if (!valido) return false;
+
+        const state = this._levelControllerState;
+        state.integral = estado.integral;
+        state.lastError = estado.lastError;
+        state.derivative = estado.derivative;
+        state.resting = estado.resting;
+        this._ultimoEstadoControle.integral = estado.integral;
+        this._ultimoEstadoControle.derivativo = estado.derivative;
+        this._ultimoEstadoControle.emRepouso = estado.resting;
+        return true;
+    }
+
     _notificarVolume() {
         const fluidoConteudo = this.getFluidoConteudo();
         this.notify(ComponentEventPayloads.volumeUpdate({

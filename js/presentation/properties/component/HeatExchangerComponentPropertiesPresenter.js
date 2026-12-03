@@ -18,6 +18,7 @@ import {
 } from '../PropertyPresenterShared.js';
 import { bind, byId } from '../PropertyDomAdapter.js';
 import { translateLiteral } from '../../i18n/LanguageManager.js';
+import { formatMeasuredValue } from '../PropertyValueFormatters.js';
 
 function resolvePresentationEngine() {
     try {
@@ -151,8 +152,8 @@ export const HEAT_EXCHANGER_PROPERTIES_PRESENTER = {
                 <input type="text" id="disp-hx-temp-out" ${hintAttr(TOOLTIP.heatExchangerOutletTemperature1 || TOOLTIP.heatExchangerOutletTemperature)} value="${displayUnitValue('temperature', comp.temperaturaSaidaC, 2)}" disabled>
             </div>
             <div class="prop-group">
-                ${makeLabel('Delta T Corrente 1 (°C)', TOOLTIP.heatExchangerDeltaT)}
-                <input type="text" id="disp-hx-delta-t" ${hintAttr(TOOLTIP.heatExchangerDeltaT)} value="${(comp.deltaTemperaturaC || 0).toFixed(2)}" disabled>
+                ${makeUnitLabel('Delta T Corrente 1', 'temperatureDiff', TOOLTIP.heatExchangerDeltaT)}
+                <input type="text" id="disp-hx-delta-t" ${hintAttr(TOOLTIP.heatExchangerDeltaT)} value="${displayUnitValue('temperatureDiff', comp.deltaTemperaturaC || 0, 2)}" disabled>
             </div>
             <div class="prop-group">
                 ${makeUnitLabel('Queda de pressão 1', 'pressureDiff', TOOLTIP.heatExchangerPressureDrop)}
@@ -173,8 +174,8 @@ export const HEAT_EXCHANGER_PROPERTIES_PRESENTER = {
                 <input type="text" id="disp-hx-temp-out-2" ${hintAttr(TOOLTIP.heatExchangerOutletTemperature2 || TOOLTIP.heatExchangerOutletTemperature)} value="${displayUnitValue('temperature', comp.temperaturaSaida2C ?? comp.temperaturaServicoC, 2)}" disabled>
             </div>
             <div class="prop-group">
-                ${makeLabel('Delta T Corrente 2 (°C)', TOOLTIP.heatExchangerDeltaT2 || TOOLTIP.heatExchangerDeltaT)}
-                <input type="text" id="disp-hx-delta-t-2" ${hintAttr(TOOLTIP.heatExchangerDeltaT2 || TOOLTIP.heatExchangerDeltaT)} value="${(comp.deltaTemperatura2C || 0).toFixed(2)}" disabled>
+                ${makeUnitLabel('Delta T Corrente 2', 'temperatureDiff', TOOLTIP.heatExchangerDeltaT2 || TOOLTIP.heatExchangerDeltaT)}
+                <input type="text" id="disp-hx-delta-t-2" ${hintAttr(TOOLTIP.heatExchangerDeltaT2 || TOOLTIP.heatExchangerDeltaT)} value="${displayUnitValue('temperatureDiff', comp.deltaTemperatura2C || 0, 2)}" disabled>
             </div>
             <div class="prop-group">
                 ${makeUnitLabel('Queda de pressão 2', 'pressureDiff', TOOLTIP.heatExchangerPressureDrop2 || TOOLTIP.heatExchangerPressureDrop)}
@@ -186,7 +187,7 @@ export const HEAT_EXCHANGER_PROPERTIES_PRESENTER = {
             <div style="font-weight: bold; margin-bottom: 8px; color: ${isDark ? '#d8e4ec' : '#2c3e50'}; border-bottom: 1px solid ${isDark ? '#2d3748' : '#e2e8f0'}; padding-bottom: 4px;">${translateLiteral('Análise Térmica Rigorosa')}</div>
             <div class="prop-group">
                 ${makeLabel('MLDT (Média Logarítmica)', 'Diferença Média Logarítmica de Temperatura entre as correntes: força motriz térmica média ao longo do trocador.')}
-                <input type="text" id="disp-hx-lmtd" value="${(comp.lmtdC || 0).toFixed(2)} °C" disabled>
+                <input type="text" id="disp-hx-lmtd" value="${formatMeasuredValue('temperatureDiff', comp.lmtdC || 0, 2)}" disabled>
             </div>
             <div class="prop-group">
                 ${makeLabel('Fator de correção FT', 'Fator FT de correção geométrica shell-and-tube aplicado ao LMTD em arranjos multipasse/misto.')}
@@ -194,12 +195,20 @@ export const HEAT_EXCHANGER_PROPERTIES_PRESENTER = {
             </div>
             <div class="prop-group">
                 ${makeLabel('Diferença Mínima de Temperaturas', 'Menor diferença pontual de temperatura entre os dois fluidos ao longo do trocador (ponto de estrangulamento térmico).')}
-                <input type="text" id="disp-hx-pinch" value="${(comp.pinchPointMinDeltaTC || 0).toFixed(2)} °C" disabled>
+                <input type="text" id="disp-hx-pinch" value="${formatMeasuredValue('temperatureDiff', comp.pinchPointMinDeltaTC || 0, 2)}" disabled>
             </div>
             <div style="font-weight: bold; margin: 12px 0 8px 0; color: ${isDark ? '#d8e4ec' : '#2c3e50'}; border-bottom: 1px solid ${isDark ? '#2d3748' : '#e2e8f0'}; padding-bottom: 4px;">${translateLiteral('Parâmetros Hidráulicos e de Limite')}</div>
             <div class="prop-group">
-                ${makeLabel('Perda local K', TOOLTIP.heatExchangerK)}
+                ${makeLabel('Perda local K (corrente 1)', TOOLTIP.heatExchangerK)}
                 <input type="number" id="input-hx-loss-k" ${hintAttr(TOOLTIP.heatExchangerK)} value="${comp.perdaLocalK}" step="0.1" min="0" max="100">
+            </div>
+            <div class="prop-group">
+                ${makeLabel('Perda local K (corrente 2)', TOOLTIP.heatExchangerK2)}
+                <input type="number" id="input-hx-loss-k2" ${hintAttr(TOOLTIP.heatExchangerK2)} value="${comp.perdaLocal2K ?? comp.perdaLocalK}" step="0.1" min="0" max="100">
+            </div>
+            <div class="prop-group">
+                ${makeLabel('Fator de correção F da LMTD', TOOLTIP.heatExchangerFactorF)}
+                <input type="number" id="input-hx-factor-f" ${hintAttr(TOOLTIP.heatExchangerFactorF)} value="${comp.getFatorF?.() ?? comp.fatorF ?? 1}" step="0.01" min="0.05" max="1">
             </div>
             <div class="prop-group">
                 ${makeLabel('Efetividade máxima (%)', TOOLTIP.heatExchangerMaxEffectiveness)}
@@ -249,7 +258,7 @@ export const HEAT_EXCHANGER_PROPERTIES_PRESENTER = {
             }
             validateInputWithFeedback(
                 event.target,
-                (value, name) => InputValidator.validateNumber(baseFromDisplay('temperature', value), -20, 250, name),
+                (value, name) => InputValidator.validateNumber(baseFromDisplay('temperature', value), -20, 250, name, 'temperature'),
                 'Temperatura de serviço',
                 (validated) => {
                     comp.setTemperaturaServico(validated, { engine });
@@ -319,6 +328,30 @@ export const HEAT_EXCHANGER_PROPERTIES_PRESENTER = {
                 'Perda local',
                 (validated) => {
                     comp.setPerdaLocal(validated);
+                    refreshNetworkAfterThermalChange();
+                }
+            );
+        });
+
+        bind('input-hx-loss-k2', 'change', (event) => {
+            validateInputWithFeedback(
+                event.target,
+                (value, name) => InputValidator.validateNumber(value, 0, 100, name),
+                'Perda local',
+                (validated) => {
+                    comp.setPerdaLocal2(validated);
+                    refreshNetworkAfterThermalChange();
+                }
+            );
+        });
+
+        bind('input-hx-factor-f', 'change', (event) => {
+            validateInputWithFeedback(
+                event.target,
+                (value, name) => InputValidator.validateNumber(value, 0.05, 1, name),
+                'Fator F',
+                (validated) => {
+                    setValue('input-hx-factor-f', comp.setFatorF(validated));
                     refreshNetworkAfterThermalChange();
                 }
             );

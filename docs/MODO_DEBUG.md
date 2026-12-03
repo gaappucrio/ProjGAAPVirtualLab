@@ -152,7 +152,7 @@ No modo debug, **a cada tick** o simulador é verificado contra regras físicas.
 | `NAO_FINITO` | Algum número de componente ou conexão vira NaN ou ∞ | Divisões por zero; componente citado e o que alimenta ele |
 | `PRESSAO_ABAIXO_VACUO` | Pressão manométrica < −1,01325 bar (abaixo do vácuo absoluto). Vale para as pressões de estado dos componentes (entrada, saída, sucção, descarga, por corrente, fundo do tanque) e das conexões | Sucção de bomba, perdas de carga, componente citado |
 | `VAZAO_NEGATIVA` | Conexão com vazão < −10⁻⁶ L/s (o modelo atual é direcional; a margem ignora resíduo numérico) | Solver e a conexão citada |
-| `BALANCO_PASSANTE` | Em válvula, bomba ou trocador (por corrente), vazão que entra ≠ vazão que sai, além da tolerância* | `balancePassThroughMass()` em `HydraulicBranchModel.js` |
+| `BALANCO_PASSANTE` | Em válvula, bomba ou trocador (por corrente), vazão que entra ≠ vazão que sai, além da tolerância*. O crescimento da cavidade de vapor (`estadoHidraulico.cavidadePorPorta`) é descontado da diferença | `balancePassThroughMass()` em `HydraulicBranchModel.js` |
 | `BALANCO_TANQUE` | Vazão de entrada/saída registrada pelo tanque ≠ soma das conexões de entrada/saída, além da tolerância* | `TanqueLogico.atualizarFisica()` |
 | `VOLUME_FORA_LIMITES` | Volume do tanque < 0 ou > capacidade máxima | `TanqueLogico.js` |
 | `TEMPERATURA_TROCADOR` | Para cada corrente com vazão, a saída fica fora da faixa entre a entrada dela e a referência — a entrada da outra corrente (duas correntes) ou a temperatura de serviço (utilidade) — com margem de ±0,01 °C (2ª lei) | `TrocadorCalorLogico.calcularTrocaTermicaGlobal()` |

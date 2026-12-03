@@ -6,7 +6,7 @@ const TOOLTIP_TEXTS = {
     pt: {
         unidades: {
             painel: 'Configura as unidades exibidas e editadas no painel.',
-            resumoSi: 'Padrão SI: kPa, m³/s, m, m³ e °C.',
+            resumoSi: 'Padrão: kPa (g), m³/h, m, m³ e °C.',
             categorias: {
                 pressure: {
                     label: 'Pressão',
@@ -55,6 +55,7 @@ const TOOLTIP_TEXTS = {
             vazaoAlvo: 'Vazão estimada antes da dinâmica transitória do Cano suavizar a resposta.',
             deltaPTrecho: 'Queda de pressão calculada entre a origem e o destino do Cano.',
             comprimentoTotal: 'Comprimento hidráulico total usado no cálculo (o comprimento digitado no cano; com altura relativa, ao menos o desnível).',
+            desnivel: 'Desnível entre a porta de origem e a de destino do Cano (positivo = desce). Só entra no cálculo com a Altura relativa ligada; no fluxograma, 80 px = 1 m.',
             comprimento: 'Comprimento do cano digitado pelo usuário. Padrão 0 m: cano ideal, sem perda de carga por comprimento, como uma corrente do DWSIM.',
             rugosidade: 'Rugosidade absoluta da parede interna do Cano.',
             perdaLocal: 'Perda localizada adicional causada por curvas, acessórios ou singularidades.',
@@ -104,6 +105,8 @@ const TOOLTIP_TEXTS = {
             pumpNpshCondition: 'Resumo qualitativo da folga entre NPSHa e NPSHr no instante atual.',
             pumpHydraulicHealth: 'Percentual de desempenho hidráulico restante após possíveis limitações por sucção/cavitação.',
             pumpCurrentEfficiency: 'Eficiência instantânea da bomba no ponto de operação atual.',
+            pumpHydraulicPower: 'Potência hidráulica entregue ao fluido: ΔP × Q no ponto de operação atual.',
+            pumpShaftPower: 'Potência no eixo: potência hidráulica dividida pela eficiência instantânea da bomba.',
             valveOpening: 'Posição de abertura desejada para a válvula de controle.',
             valveEffectiveOpening: 'Abertura realmente aplicada após a dinâmica de curso da válvula ou atuação do controlador.',
             valveCv: 'Capacidade intrínseca de vazão da válvula em plena abertura, usando a convenção industrial de Cv. Com o PA ativo, este parâmetro fica bloqueado; o controlador modula somente a abertura.',
@@ -124,7 +127,8 @@ const TOOLTIP_TEXTS = {
                 quick_opening: 'Abertura rápida: libera grande parte da capacidade logo no início do curso. É indicada para comportamento mais liga/desliga do que igual porcentagem.'
             },
             valveRangeability: 'Razão entre a maior e a menor capacidade controlável da válvula.',
-            valveStroke: 'Tempo necessário para a válvula percorrer o curso até a nova posição.',
+            valveStroke: 'Tempo necessário para a válvula percorrer o curso até a nova posição. Só é usado com "Atuador de bancada real" ligado (rampa).',
+            valveActuatorDelay: 'Atraso do atuador (Actuator Delay do DWSIM): tempo morto entre o comando de abertura e a válvula realmente se mover. 0 = abertura instantânea. Não é uma rampa: a posição salta para o comando depois do atraso. Com "Atuador de bancada real" ligado, vale o tempo de curso.',
             valveCurrentFlow: 'Vazão atual na válvula.',
             valveCurrentDeltaP: 'Queda de pressão atual através da válvula.',
             heatExchangerServiceTemperature: 'Temperatura do meio térmico externo que troca calor com a corrente principal.',
@@ -140,7 +144,9 @@ const TOOLTIP_TEXTS = {
             heatExchangerDuty: 'Potência térmica transferida entre as correntes.',
             heatExchangerFlow: 'Vazão atual na Corrente 1.',
             heatExchangerFlow2: 'Vazão atual na Corrente 2.',
-            heatExchangerK: 'Perda localizada adicional do casco, bocais e internos do trocador.',
+            heatExchangerK: 'Perda localizada adicional do casco, bocais e internos do trocador (corrente 1).',
+            heatExchangerK2: 'Perda localizada adicional do casco, bocais e internos do trocador na corrente 2.',
+            heatExchangerFactorF: 'Fator de correção F da LMTD (Q = UA·F·LMTD). 1 = contracorrente puro; valores menores representam arranjos multipasse ou de escoamento cruzado, reduzindo o calor trocado.',
             heatExchangerMaxEffectiveness: 'Limite opcional de efetividade térmica (padrão 100%: sem limite, efetividade pelo método NTU). Use valores menores para representar incrustação.',
             heatExchangerHoldupVolume: 'Volume de fluido retido em cada lado do trocador. A temperatura de saída responde com atraso de 1ª ordem, τ = V/Q (tempo de residência), até o regime ε-NTU; 0 L torna a resposta instantânea.',
             heatExchangerEffectiveness: 'Efetividade térmica calculada pelo método NTU.',
@@ -178,7 +184,7 @@ const TOOLTIP_TEXTS = {
     en: {
         unidades: {
             painel: 'Configures the units displayed and edited in the panel.',
-            resumoSi: 'SI preset: kPa, m³/s, m, m³, and °C.',
+            resumoSi: 'Default: kPa (g), m³/h, m, m³, and °C.',
             categorias: {
                 pressure: {
                     label: 'Pressure',
@@ -227,6 +233,7 @@ const TOOLTIP_TEXTS = {
             vazaoAlvo: 'Estimated flow before the line transient dynamics smooth the response.',
             deltaPTrecho: 'Pressure drop calculated between the line source and target.',
             comprimentoTotal: 'Total hydraulic length used in the calculation, the length typed on the pipe (with relative height, at least the elevation difference).',
+            desnivel: 'Elevation difference between the pipe source and destination ports (positive = downhill). It only counts with Relative height on; on the flowchart, 80 px = 1 m.',
             comprimento: 'Pipe length typed by the user. Default 0 m: ideal pipe, no length-based pressure loss, like a DWSIM stream.',
             rugosidade: 'Absolute roughness of the line internal wall.',
             perdaLocal: 'Additional minor loss caused by bends, fittings, or singularities.',
@@ -276,6 +283,8 @@ const TOOLTIP_TEXTS = {
             pumpNpshCondition: 'Qualitative summary of the Avaiable NPSH and NPSHr margin.',
             pumpHydraulicHealth: 'Remaining hydraulic performance percentage after possible suction/cavitation limits.',
             pumpCurrentEfficiency: 'Instantaneous pump efficiency at the current operating point.',
+            pumpHydraulicPower: 'Hydraulic power delivered to the fluid: ΔP × Q at the current operating point.',
+            pumpShaftPower: 'Shaft power: hydraulic power divided by the instantaneous pump efficiency.',
             valveOpening: 'Desired opening position for the control valve.',
             valveEffectiveOpening: 'Opening actually applied after valve stroke dynamics or controller actuation.',
             valveCv: 'Intrinsic valve flow capacity at full opening, using the industrial Cv convention. With active SP, this parameter is locked; the controller modulates only the opening.',
@@ -296,7 +305,8 @@ const TOOLTIP_TEXTS = {
                 quick_opening: 'Quick opening: releases much of the capacity near the beginning of the stroke. It is suited to behavior closer to on/off than fine control.'
             },
             valveRangeability: 'Ratio between the largest and smallest controllable valve capacity.',
-            valveStroke: 'Time required for the valve to travel to the new position.',
+            valveStroke: 'Time required for the valve to travel to the new position. Only used with "Real bench actuator" on (ramp).',
+            valveActuatorDelay: 'Actuator delay (DWSIM "Actuator Delay"): dead time between the opening command and the valve actually moving. 0 = instantaneous opening. It is not a ramp: the position jumps to the command after the delay. With "Real bench actuator" on, the stroke time applies instead.',
             valveCurrentFlow: 'Current flow through the valve.',
             valveCurrentDeltaP: 'Current pressure drop across the valve.',
             heatExchangerServiceTemperature: 'Temperature of the external thermal medium exchanging heat with the main stream.',
@@ -312,7 +322,9 @@ const TOOLTIP_TEXTS = {
             heatExchangerDuty: 'Thermal power transferred between the streams.',
             heatExchangerFlow: 'Current flow through Stream 1.',
             heatExchangerFlow2: 'Current flow through Stream 2.',
-            heatExchangerK: 'Additional minor loss from the shell, nozzles, and internals.',
+            heatExchangerK: 'Additional minor loss from the shell, nozzles, and internals (stream 1).',
+            heatExchangerK2: 'Additional minor loss from the shell, nozzles, and internals on stream 2.',
+            heatExchangerFactorF: 'LMTD correction factor F (Q = UA·F·LMTD). 1 = pure counterflow; lower values represent multipass or cross-flow arrangements and reduce the exchanged heat.',
             heatExchangerMaxEffectiveness: 'Optional thermal effectiveness limit (default 100%: no limit, effectiveness from the NTU method). Use lower values to represent fouling.',
             heatExchangerHoldupVolume: 'Fluid volume held on each side of the exchanger. The outlet temperature follows a first-order lag, τ = V/Q (residence time), towards the ε-NTU steady state; 0 L makes the response instantaneous.',
             heatExchangerEffectiveness: 'Thermal effectiveness calculated using the NTU method.',
@@ -365,6 +377,8 @@ const TEXTS = {
             importFlowchartError: 'Nao foi possivel importar o fluxograma.',
             importDwsim: 'Importar DWSIM',
             importDwsimTitle: 'Importa uma simulação do DWSIM (.dwxmz ou .dwxm), traduzindo componentes e conexões para o laboratório.',
+            importDwsimPassThrough: 'Tanque passante',
+            importDwsimPassThroughTitle: 'Vale para a próxima importação do DWSIM. Desligado (padrão): o tanque entra atmosférico, como no DWSIM dinâmico. Ligado: entra como vaso fechado passante, como no DWSIM estacionário (a pressão de saída é a de entrada; deixe "Tanque real" desligado).',
             importDwsimError: 'Não foi possível importar o arquivo DWSIM.',
             importDwsimEmpty: 'Nenhum componente compatível foi encontrado no arquivo DWSIM.',
             importDwsimSuccess: ({ count }) => `Importação DWSIM concluída: ${count} componente(s) criado(s).`,
@@ -374,6 +388,10 @@ const TEXTS = {
             relativeHeight: 'Altura relativa',
             physicalModel: 'Modelo físico',
             physicalModelDescription: 'Opções de modelagem física do simulador. Desligadas, seguem o padrão do DWSIM; ligadas, usam a variante mais próxima de uma bancada real.',
+            npshaRealistic: 'NPSHa realista',
+            npshaRealisticTitle: 'Desligado (padrão do DWSIM): NPSHa = (P − Pv)/ρg, só a parcela estática. Ligado: soma a carga de velocidade v²/2g na sucção da bomba.',
+            benchActuator: 'Atuador de bancada real',
+            benchActuatorTitle: 'Desligado (padrão do DWSIM): a válvula responde ao comando na hora ou após o atraso do atuador, e a bomba muda de rotação na hora. Ligado: usa o tempo de curso finito (rampa) das válvulas e a rampa de rotação das bombas.',
             realTank: 'Tanque real (colchão de gás)',
             realTankTitle: 'Só afeta o tanque fechado (o aberto não muda). Desligado (padrão do DWSIM): o tanque fechado é passante, como no estacionário do DWSIM: a pressão de saída é a de entrada, o volume fica constante e a pré-carga, a PSV e o controle de nível não atuam. Ligado: vaso com colchão de gás (Boyle) a partir da pré-carga, com PSV e nível variável.',
             transientState: 'Regime transiente',
@@ -527,6 +545,8 @@ const TEXTS = {
             importFlowchartError: 'The flowchart could not be imported.',
             importDwsim: 'Import DWSIM',
             importDwsimTitle: 'Imports a DWSIM simulation (.dwxmz or .dwxm), translating components and connections into the lab.',
+            importDwsimPassThrough: 'Pass-through tank',
+            importDwsimPassThroughTitle: 'Applies to the next DWSIM import. Off (default): the tank is imported as atmospheric, as in DWSIM dynamic mode. On: it is imported as a closed pass-through vessel, as in DWSIM steady state (outlet pressure equals inlet pressure; keep "Real tank" off).',
             importDwsimError: 'The DWSIM file could not be imported.',
             importDwsimEmpty: 'No compatible components were found in the DWSIM file.',
             importDwsimSuccess: ({ count }) => `DWSIM import complete: ${count} component(s) created.`,
@@ -536,6 +556,10 @@ const TEXTS = {
             relativeHeight: 'Relative height',
             physicalModel: 'Physical model',
             physicalModelDescription: 'Physical modeling options of the simulator. Off, they follow the DWSIM default; on, they use the variant closest to a real lab bench.',
+            npshaRealistic: 'Realistic NPSHa',
+            npshaRealisticTitle: 'Off (DWSIM default): NPSHa = (P − Pv)/ρg, static part only. On: adds the velocity head v²/2g at the pump suction.',
+            benchActuator: 'Real bench actuator',
+            benchActuatorTitle: 'Off (DWSIM default): the valve responds to the command immediately or after the actuator delay, and the pump changes speed immediately. On: uses the finite stroke time (ramp) of the valves and the speed ramp of the pumps.',
             realTank: 'Real tank (gas cushion)',
             realTankTitle: 'Only affects the closed tank (the open one is unchanged). Off (DWSIM default): the closed tank is a pass-through, as in DWSIM steady state: outlet pressure equals inlet pressure, the volume stays constant and the pre-charge, PSV and level control do not act. On: vessel with a gas cushion (Boyle) from the pre-charge, with PSV and variable level.',
             transientState: 'Transient state',
@@ -723,6 +747,16 @@ const LEGACY_PT_TO_EN = {
     'Trocador de Calor': 'Heat Exchanger',
     'Limpar Área': 'Clear Area',
     'Altura relativa': 'Relative height',
+    'Com a Altura relativa ligada, o desnível entre as portas (80 px = 1 m) entra no cálculo da pressão e da vazão.': 'With Relative height on, the elevation difference between ports (80 px = 1 m) enters the pressure and flow calculation.',
+    'Contrapressão imposta': 'Imposed backpressure',
+    'Pressão final da rede': 'Final network pressure',
+    'Queda na entrada da saída': 'Outlet inlet pressure drop',
+    'Perda de entrada (K)': 'Inlet loss (K)',
+    'Temperatura do Fluido': 'Fluid temperature',
+    'Potência hidráulica': 'Hydraulic power',
+    'Potência no eixo': 'Shaft power',
+    'Desnível Δz': 'Elevation change Δz',
+    'Cano ideal (L = 0 m): sem perda por atrito': 'Ideal pipe (L = 0 m): no friction loss',
     'Inglês': 'English',
     'Desníveis entre componentes afetam a pressão e a vazão.': 'Height differences between components affect pressure and flow.',
     'Modo sem altura relativa: a bomba perde utilidade para vencer desníveis.': 'Without relative height: the pump is less useful for overcoming elevation changes.',
@@ -981,6 +1015,13 @@ const LEGACY_PT_TO_EN = {
     'Linear': 'Linear',
     'Rangeabilidade': 'Rangeability',
     'Tempo de curso (s)': 'Stroke time (s)',
+    'Atraso do atuador (s)': 'Actuator delay (s)',
+    'Atraso do atuador': 'Actuator delay',
+    'Modelo físico': 'Physical model',
+    'Fator de correção F da LMTD': 'LMTD correction factor F',
+    'Perda local K (corrente 1)': 'Minor loss K (stream 1)',
+    'Perda local K (corrente 2)': 'Minor loss K (stream 2)',
+    'Fator F': 'Factor F',
     'Aba indicada para escolher perfis de válvula. Use Personalizado quando quiser ajustar unidade, Cv/Kv, K, estrangulamento, característica, rangeabilidade e tempo de curso individualmente.': 'Tab for choosing valve profiles. Use Custom when you want to adjust unit, Cv/Kv, K, throttling, characteristic, rangeability, and stroke time individually.',
     'Conexão': 'Connection',
     'Diâmetro Interno': 'Internal diameter',
@@ -1169,7 +1210,8 @@ function getActiveMap() {
 }
 
 function translateUnitLabel(normalized, map) {
-    const match = normalized.match(/^(.+?)\s+\(([^)]+)\)$/);
+    // O sufixo aceita um nível de parênteses interno: "Pressão (kPa (g))".
+    const match = normalized.match(/^(.+?)\s+\(((?:[^()]|\([^()]*\))+)\)$/);
     if (!match) return null;
 
     const translatedBase = map.get(match[1]);

@@ -5,6 +5,8 @@
 
 import { translateLiteral } from '../i18n/LanguageManager.js';
 import { DEFAULT_ATMOSPHERIC_PRESSURE_BAR } from '../../domain/units/HydraulicUnits.js';
+import { getUnitSymbol, toDisplayValue } from '../units/DisplayUnits.js';
+import { VALIDATION_LIMITS } from './ValidationLimits.js';
 
 export function parseStrictNumber(value) {
     if (typeof value === 'number') return Number.isFinite(value) ? value : NaN;
@@ -22,14 +24,27 @@ export function parseStrictNumber(value) {
     return Number.isFinite(number) ? number : NaN;
 }
 
+// Limite (unidade base) escrito na unidade de exibição do campo, com a unidade selecionada.
+// Sem categoria, devolve o número como veio (campos sem unidade configurável: %, K, Pa.s...).
+export function formatValidationLimit(limit, unitCategory = null) {
+    if (!unitCategory) return String(limit);
+    const displayValue = toDisplayValue(unitCategory, limit);
+    if (!Number.isFinite(displayValue)) return String(limit);
+    const text = String(Number(displayValue.toPrecision(6)));
+    const symbol = getUnitSymbol(unitCategory);
+    return symbol ? `${text} ${symbol}` : text;
+}
+
 /**
  * Validador centralizado para entradas editadas pelo usuário.
+ * O valor recebido e os limites estão na unidade base; `unitCategory` (opcional) só diz em que unidade
+ * de exibição os limites aparecem na mensagem de erro (ex.: 'pressure', 'flow', 'length').
  */
 export class InputValidator {
     /**
      * Valida valor numerico dentro de limites.
      */
-    static validateNumber(value, min = -Infinity, max = Infinity, fieldName = 'valor') {
+    static validateNumber(value, min = -Infinity, max = Infinity, fieldName = 'valor', unitCategory = null) {
         const num = parseStrictNumber(value);
         const label = translateLiteral(fieldName);
 
@@ -38,53 +53,65 @@ export class InputValidator {
         }
 
         if (num < min) {
-            return { valid: false, error: translateLiteral(`${label} não pode ser menor que ${min}`) };
+            return { valid: false, error: translateLiteral(`${label} não pode ser menor que ${formatValidationLimit(min, unitCategory)}`) };
         }
 
         if (num > max) {
-            return { valid: false, error: translateLiteral(`${label} não pode ser maior que ${max}`) };
+            return { valid: false, error: translateLiteral(`${label} não pode ser maior que ${formatValidationLimit(max, unitCategory)}`) };
         }
 
         return { valid: true, value: num };
     }
 
     /**
+     * Valida valor estritamente positivo (> 0) com limite superior.
+     */
+    static validatePositiveNumber(value, max = Infinity, fieldName = 'valor', unitCategory = null) {
+        const result = this.validateNumber(value, 0, max, fieldName, unitCategory);
+        if (!result.valid) return result;
+        if (!(result.value > 0)) {
+            return { valid: false, error: translateLiteral(`${translateLiteral(fieldName)} deve ser maior que 0`) };
+        }
+        return result;
+    }
+
+    /**
      * Valida vazão em litros por segundo.
      */
-    static validateFlow(value, maxFlow = 500, fieldName = 'Vazão') {
-        return this.validateNumber(value, 0, maxFlow, fieldName);
+    static validateFlow(value, maxFlow = 500, fieldName = 'Vazão', unitCategory = null) {
+        return this.validateNumber(value, 0, maxFlow, fieldName, unitCategory);
     }
 
     /**
      * Valida pressão em bar.
      */
-    static validatePressure(value, maxPressure = 100, fieldName = 'Pressão') {
-        return this.validateNumber(value, 0, maxPressure, fieldName);
+    static validatePressure(value, maxPressure = 100, fieldName = 'Pressão', unitCategory = null) {
+        return this.validateNumber(value, 0, maxPressure, fieldName, unitCategory);
     }
 
     /**
      * Valida pressão manométrica de fronteira (bar). Negativa é vácuo, até o zero absoluto (−Patm),
      * como as correntes do DWSIM sob vácuo.
      */
-    static validateGaugePressure(value, maxPressure = 100, fieldName = 'Pressão', atmosphericBar = DEFAULT_ATMOSPHERIC_PRESSURE_BAR) {
+    static validateGaugePressure(value, maxPressure = 100, fieldName = 'Pressão', atmosphericBar = DEFAULT_ATMOSPHERIC_PRESSURE_BAR, unitCategory = null) {
         const patm = Number.isFinite(Number(atmosphericBar)) && Number(atmosphericBar) > 0
             ? Number(atmosphericBar)
             : DEFAULT_ATMOSPHERIC_PRESSURE_BAR;
-        return this.validateNumber(value, -patm, maxPressure, fieldName);
+        return this.validateNumber(value, -patm, maxPressure, fieldName, unitCategory);
     }
 
     /**
      * Valida volume em litros.
      */
-    static validateVolume(value, maxVolume = 10000, fieldName = 'Volume') {
-        return this.validateNumber(value, 0.1, maxVolume, fieldName);
+    static validateVolume(value, maxVolume = VALIDATION_LIMITS.tankCapacityL.max, fieldName = 'Volume', unitCategory = null) {
+        return this.validateNumber(value, VALIDATION_LIMITS.tankCapacityL.min, maxVolume, fieldName, unitCategory);
     }
 
     /**
      * Valida NPSH em metros.
      */
-    static validateNPSH(value, fieldName = 'NPSH') {
-        return this.validateNumber(value, 0, 50, fieldName);
+    static validateNPSH(value, fieldName = 'NPSH', unitCategory = null) {
+        return this.validateNumber(value, 0, 50, fieldName, unitCategory);
     }
 
     /**
@@ -110,6 +137,23 @@ export class InputValidator {
             .substring(0, maxLength)
             .replace(/[<>]/g, '');
     }
+}
+
+/**
+ * Valida apenas os campos editados (value !== defaultValue). Campos intactos não são validados, para que
+ * um valor importado fora da faixa (ex.: ρ < 100 kg/m³ vindo do DWSIM) não bloqueie a edição dos demais.
+ * `fields`: [{ key, input, validate: () => ({ valid, value, error }) }].
+ */
+export function collectEditedFieldValues(fields = []) {
+    const values = {};
+    const errors = [];
+    fields.forEach(({ key, input, validate }) => {
+        if (!input || input.value === input.defaultValue) return;
+        const result = validate();
+        if (result.valid) values[key] = result.value;
+        else errors.push({ key, input, error: result.error });
+    });
+    return { values, errors };
 }
 
 /**

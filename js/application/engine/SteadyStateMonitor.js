@@ -8,9 +8,17 @@ import { TrocadorCalorLogico } from '../../domain/components/TrocadorCalorLogico
 
 // Critério de bancada: todas as leituras com taxa de variação abaixo da resolução prática
 // dos instrumentos, sem interrupção, por um intervalo de observação.
+//
+// Tolerância de vazão = max(piso absoluto, tolRel x |vazão|), tolRel = 1e-4 por segundo: vazões
+// grandes não exigem resolução de mL/s e as pequenas continuam protegidas pelo piso. Volume do
+// tanque e temperatura seguem absolutos: a taxa do volume é o desbalanço Qin − Qout, que no regime
+// tem de ser nulo qualquer que seja o porte do tanque (escalar pela capacidade aceitaria perda de massa).
+// O passo da física é fixo (SimulationTickPipeline), então a taxa |Δ|/dt e a janela de
+// observação (holdTimeS, contada em tempo de simulação, não em tempo de relógio) não dependem do fps.
 export const STEADY_STATE_FLOW_RATE_TOLERANCE_LPS_PER_S = 1e-3;
 export const STEADY_STATE_VOLUME_RATE_TOLERANCE_LPS = 1e-3;
 export const STEADY_STATE_TEMPERATURE_RATE_TOLERANCE_C_PER_S = 1e-3;
+export const STEADY_STATE_RELATIVE_RATE_TOLERANCE_PER_S = 1e-4;
 export const STEADY_STATE_HOLD_TIME_S = 10;
 // Transbordo/alívio abaixo da resolução prática da vazão não gera aviso.
 export const OVERFLOW_WARNING_MIN_FLOW_LPS = 1e-3;
@@ -24,6 +32,7 @@ export class SteadyStateMonitor {
         flowRateTolerance = STEADY_STATE_FLOW_RATE_TOLERANCE_LPS_PER_S,
         volumeRateTolerance = STEADY_STATE_VOLUME_RATE_TOLERANCE_LPS,
         temperatureRateTolerance = STEADY_STATE_TEMPERATURE_RATE_TOLERANCE_C_PER_S,
+        relativeRateTolerance = STEADY_STATE_RELATIVE_RATE_TOLERANCE_PER_S,
         holdTimeS = STEADY_STATE_HOLD_TIME_S
     } = {}) {
         this.tolerances = {
@@ -31,6 +40,7 @@ export class SteadyStateMonitor {
             volume: volumeRateTolerance,
             temperature: temperatureRateTolerance
         };
+        this.relativeRateTolerance = relativeRateTolerance;
         this.holdTimeS = holdTimeS;
         this.reset();
     }
@@ -48,7 +58,9 @@ export class SteadyStateMonitor {
         const samples = new Map();
         const add = (key, kind, label, value) => {
             const numericValue = finiteOrNull(value);
-            if (numericValue !== null) samples.set(key, { kind, label, value: numericValue });
+            if (numericValue !== null) {
+                samples.set(key, { kind, label, value: numericValue });
+            }
         };
 
         engine.conexoes.forEach((connection) => {
@@ -89,6 +101,13 @@ export class SteadyStateMonitor {
         return overflows;
     }
 
+    // Vazão: max(piso absoluto, tolRel x |vazão|). Volume e temperatura: só o piso absoluto.
+    getTolerance(sample) {
+        const absolute = this.tolerances[sample.kind];
+        if (sample.kind !== 'flow') return absolute;
+        return Math.max(absolute, this.relativeRateTolerance * Math.abs(sample.value));
+    }
+
     update(engine, dt) {
         if (!(dt > 0)) return this.getStatus();
 
@@ -112,7 +131,7 @@ export class SteadyStateMonitor {
         let dominant = null;
         samples.forEach((sample, key) => {
             const rate = Math.abs(sample.value - previous.get(key).value) / dt;
-            const ratio = rate / this.tolerances[sample.kind];
+            const ratio = rate / this.getTolerance(sample);
             if (!dominant || ratio > dominant.ratio) {
                 dominant = { kind: sample.kind, label: sample.label, rate, ratio };
             }
