@@ -1,0 +1,486 @@
+=====================================================================
+ AULA: COMO USAR O GAAP VIRTUAL LAB (MODO BÁSICO)
+ Roteiro de slides e de práticas guiadas
+=====================================================================
+
+Duração total ............ ~50 min (28 min de exposição + 22 min de prática)
+Público .................. membros do grupo GAAP, sem contato prévio com o app
+Formato .................. 17 slides + 5 blocos de prática entre os slides-chave
+Escopo ................... só a aba "Geral" de cada componente e os comandos
+                           da tela principal. Nada da aba "Avançado".
+
+---------------------------------------------------------------------
+ O QUE ENTRA E O QUE FICA DE FORA
+---------------------------------------------------------------------
+ENTRA (modo básico)
+  - Paleta: Entrada, Saída, Tanque, Bomba, Válvula (Trocador como bônus)
+  - Canos: conectar, desconectar, diâmetro e comprimento (aba Geral)
+  - Aba "Geral" do painel de propriedades de cada componente
+  - Painel sem seleção, aba Geral: unidades de exibição e velocidade
+  - Iniciar/pausar, indicador de regime permanente, Limpar Área
+  - Monitoramento (gráfico compacto, Expandir, comparar 2 gráficos)
+  - Exportar planta, Importar planta, Exportar dados
+  - Idioma, tema claro/escuro, tutorial (botão "?")
+
+FICA DE FORA (citar só no slide 2 como "módulos avançados")
+  - Aba "Avançado" de todos os componentes e do Cano (perfis de válvula,
+    curva/NPSH da bomba, tipo de tanque, PID, bocais, rugosidade, K local)
+  - Aba "Fluido" da Entrada (predefinições e propriedades do fluido)
+  - Toggles da aba Avançado do painel geral (NPSHa realista, atuador de
+    bancada, Tanque real)
+  - Altura relativa (deixar DESLIGADA durante toda a aula)
+  - Importar DWSIM, modo debug (?debug=1), exportação JSON da bomba
+
+---------------------------------------------------------------------
+ PREPARAÇÃO DO INSTRUTOR (antes da aula, ~10 min, fora do tempo)
+---------------------------------------------------------------------
+  [ ] Mandar para a turma, com antecedência, o link do repositório e o
+      passo de abertura (o app usa ES Modules, então NÃO abre com duplo
+      clique no index.html; precisa de servidor local):
+        - VS Code: extensão Live Server -> "Open with Live Server"
+        - ou, na pasta do projeto:  python -m http.server 8000
+          e abrir http://localhost:8000
+  [ ] Navegador Chrome ou Edge atualizado. Precisa de internet: o
+      Chart.js vem do CDN jsDelivr (sem internet os gráficos não aparecem).
+  [ ] Testar a máquina do projetor: modo claro, zoom do navegador 110-125%
+      para a turma enxergar o painel de propriedades.
+  [ ] Ter salvas (Exportar planta) as 4 plantas-gabarito das práticas
+      2, 3, 4 e 5. Quem travar importa o gabarito e segue a aula.
+  [ ] Tirar os prints indicados em cada slide ("Visual").
+
+---------------------------------------------------------------------
+ MAPA DE TEMPO
+---------------------------------------------------------------------
+  Início  Duração  Bloco
+  00:00   2,5 min  Slides 1-2   Abertura e escopo
+  02:30   4,0 min  Slides 3-4   Interface e comandos
+  06:30   3,0 min  >> PRÁTICA 1: navegar e editar o canvas
+  09:30   6,0 min  Slides 5-7   Entrada, Saída, Cano e simulação
+  15:30   4,0 min  >> PRÁTICA 2: primeira planta (Entrada -> Saída)
+  19:30   4,0 min  Slides 8-9   Bomba e válvula
+  23:30   6,0 min  >> PRÁTICA 3: Entrada -> Bomba -> Válvula -> Saída
+  29:30   4,0 min  Slides 10-11 Tanque e controle de nível
+  33:30   6,0 min  >> PRÁTICA 4: tanque com ponto de ajuste
+  39:30   5,0 min  Slides 12-14 Monitoramento, avisos, salvar/exportar
+  44:30   3,0 min  >> PRÁTICA 5: comparar gráficos e salvar a planta
+  47:30   2,5 min  Slides 15-16 Recapitulação e dúvidas
+  50:00            Fim
+  (Slide 17 = bônus do Trocador de Calor: só se sobrar tempo.)
+
+  Se atrasar: corte o desafio extra das práticas 3 e 4 (economiza ~2 min)
+  e encurte a Prática 5 para só "Exportar planta" (economiza ~1,5 min).
+
+
+=====================================================================
+ SLIDES
+=====================================================================
+
+---------------------------------------------------------------------
+ SLIDE 1 - Capa                                              [1 min]
+---------------------------------------------------------------------
+Título: GAAP Virtual Lab - Montando e simulando plantas hidráulicas
+Subtítulo: Aula prática - modo básico
+Conteúdo:
+  - Nome do grupo, data, instrutor
+  - Link do repositório (github.com/gaappucrio/ProjGAAPVirtualLab)
+Visual: print da tela principal com uma planta montada e rodando
+        (canos azuis com fluxo, gráfico aberto à direita).
+Fala: "Ao final da aula, cada um vai ter montado e simulado uma planta
+       com bomba, válvula e tanque com controle de nível."
+
+---------------------------------------------------------------------
+ SLIDE 2 - O que é o GAAP Virtual Lab e o que veremos hoje  [1,5 min]
+---------------------------------------------------------------------
+Conteúdo:
+  - Laboratório virtual educacional, roda no navegador, sem instalação
+  - Monta plantas arrastando componentes e ligando canos
+  - Simula a rede inteira ao mesmo tempo: pressões, vazões, nível de
+    tanque e temperatura, em tempo real
+  - Hoje: modo básico (aba "Geral" de cada componente)
+  - Fora de hoje: aba "Avançado", importação do DWSIM, modo debug
+Visual: duas colunas "Hoje" x "Módulos avançados (outra aula)".
+Fala: reforçar que tudo que tem a aba "Avançado" funciona com valores
+      padrão sensatos; dá para usar o app bem sem mexer nela.
+
+---------------------------------------------------------------------
+ SLIDE 3 - Tour pela interface                               [2 min]
+---------------------------------------------------------------------
+Conteúdo (print anotado com números):
+  1. Paleta à esquerda (abre pela seta "▶" na borda): Fronteiras
+     (Entrada, Saída) e Equipamentos (Tanque, Bomba, Válvula, Trocador)
+  2. Área de trabalho (canvas) no centro
+  3. Barra superior do canvas: "▶ Iniciar Simulação Física",
+     "Limpar Área", indicador de regime e o toggle "Altura relativa"
+  4. Painel direito (abre pela seta "◀"): Propriedades + Monitoramento
+  5. Cabeçalho: botão "?" (tutorial), Exportar dados, Exportar planta,
+     Importar planta, Importar DWSIM (não usaremos), Inglês, tema
+Visual: print inteiro da tela com os 5 números sobrepostos.
+Fala: "Altura relativa fica desligada hoje: todos os componentes ficam
+       no mesmo nível, e a posição na tela não muda a física."
+
+---------------------------------------------------------------------
+ SLIDE 4 - Comandos do canvas                                [2 min]
+---------------------------------------------------------------------
+Conteúdo (tabela de atalhos):
+  Adicionar ........... arrastar da paleta para o canvas
+  Mover ............... arrastar o componente
+  Zoom ................ roda do mouse em área vazia
+  Mover a visão ....... segurar Espaço e arrastar
+  Selecionar vários ... arrastar em área vazia (caixa azul) ou Ctrl+clique
+  Girar ............... selecionar o componente e girar a roda do mouse
+                        sobre ele (só visual, não muda a física)
+  Copiar/colar ........ Ctrl+C / Ctrl+V
+  Apagar .............. Delete ou Backspace
+  Desfazer/refazer .... Ctrl+Z / Ctrl+Y (ou Ctrl+Shift+Z)
+  Ligar/desligar ...... duplo clique na Bomba ou na Válvula (0% <-> 100%)
+  Remover um cano ..... duplo clique no cano
+Visual: tabela simples; ícone de mouse/teclado ao lado de cada linha.
+Demonstração ao vivo (30 s): arrastar uma bomba, girar, copiar, apagar,
+Ctrl+Z.
+
+=====================================================================
+ >> PRÁTICA 1 - Navegar e editar o canvas                    [3 min]
+=====================================================================
+Slide de prática (deixar projetado enquanto a turma faz):
+  1. Abrir o app no navegador (servidor local)
+  2. Abrir a paleta e arrastar 1 Entrada, 1 Bomba e 1 Saída
+  3. Dar zoom, mover a visão com Espaço + arrastar
+  4. Girar a bomba (selecionar + roda do mouse)
+  5. Selecionar tudo com a caixa azul, Ctrl+C, Ctrl+V
+  6. Apagar as cópias com Delete; testar Ctrl+Z e Ctrl+Y
+  7. Clicar no "?" e ler o tutorial
+  8. Terminar com "Limpar Área"
+Resultado esperado: todos com o app aberto e o canvas vazio.
+Instrutor: circular pela sala; o problema mais comum aqui é abrir o
+index.html direto do Explorer (tela sem nada funcionar). Solução: Live
+Server ou python -m http.server.
+
+---------------------------------------------------------------------
+ SLIDE 5 - Fronteiras: Entrada e Saída                       [2 min]
+---------------------------------------------------------------------
+Conteúdo:
+  ENTRADA (aba Geral)
+    - Pressão de alimentação (padrão 1,5 bar manométrico)
+    - Vazão máxima (padrão 32 m³/h): teto do que a entrada consegue
+      entregar
+    - Vazão atual (só leitura)
+    - Fluido padrão: água a 25 °C (a aba "Fluido" é avançada)
+  SAÍDA (aba Geral)
+    - Contrapressão imposta (padrão 0 bar): pressão que a saída impõe
+    - Leituras: vazão recebida, pressão final da rede, queda na entrada
+      da saída, fluido e temperatura recebidos
+Visual: print do painel de propriedades da Entrada e da Saída lado a lado.
+Fala: "Toda planta precisa começar numa Entrada e terminar numa Saída
+       (ou num tanque). Elas são as fronteiras de pressão da rede."
+
+---------------------------------------------------------------------
+ SLIDE 6 - Canos: conectar e configurar                      [2 min]
+---------------------------------------------------------------------
+Conteúdo:
+  - Conectar: clicar na porta de SAÍDA de um componente e depois na
+    porta de ENTRADA do próximo. A seta mostra o sentido do fluxo.
+  - Clicar no cano abre as propriedades dele (aba Geral):
+      Diâmetro interno (padrão 0,08 m = 80 mm)
+      Comprimento (padrão 0 m = "cano ideal", sem perda por atrito,
+      como uma corrente do DWSIM)
+      Leituras: vazão atual, queda de pressão, tempo de residência
+  - Duplo clique no cano remove a conexão
+  - Cores: cinza = parado, azul = com fluxo, vermelho = selecionado
+Visual: GIF ou sequência de 3 prints: clique na porta de saída -> clique
+        na porta de entrada -> cano azul com seta.
+Fala: "O comprimento do cano é digitado, não é medido na tela. Afastar
+       os componentes no canvas não muda a perda de carga."
+
+---------------------------------------------------------------------
+ SLIDE 7 - Rodando a simulação                               [2 min]
+---------------------------------------------------------------------
+Conteúdo:
+  - "▶ Iniciar Simulação Física" roda e pausa. Pausar mantém o último
+    estado visível.
+  - Dá para editar propriedades com a simulação rodando: o efeito
+    aparece em tempo real.
+  - Indicador de regime ao lado do botão:
+      "Regime transiente" -> o sistema ainda está mudando
+      "Regime permanente · desde t = X s" -> vazões, volumes e
+      temperaturas estáveis por 10 s simulados
+  - Clicar em área vazia mostra o painel geral (aba Geral):
+      Unidades de exibição (pressão, vazão, comprimento, volume,
+      temperatura). Padrão: kPa, m³/h, m, m³, °C.
+      Velocidade da simulação: 1x, 2x, 5x, 10x
+Visual: print do botão + indicador verde de regime permanente; print do
+        painel geral com o seletor de unidades.
+Dica: "Para a aula, troquem a pressão para bar: os números dos
+       exercícios estão em bar."
+
+=====================================================================
+ >> PRÁTICA 2 - Primeira planta: Entrada -> Saída            [4 min]
+=====================================================================
+Slide de prática:
+  1. No painel geral (clique em área vazia), trocar a pressão para "bar"
+  2. Montar: Entrada -> cano -> Saída
+  3. Iniciar a simulação. Ler a vazão no cano e na Saída.
+  4. Na Entrada, mudar a Vazão máxima para 100 m³/h. O que aconteceu?
+  5. No cano, mudar o Comprimento para 100 m. O que aconteceu?
+  6. Observar o indicador de regime voltar a "transiente" a cada mudança
+Resultado esperado (valores conferidos no simulador):
+  - Passo 3: 32 m³/h (quem limita é a vazão máxima da Entrada)
+  - Passo 4: 100 m³/h (agora a vazão sobe até o novo teto)
+  - Passo 5: cai para ~65 m³/h; a queda de pressão do cano vai a ~1,5
+    bar (o cano passa a consumir toda a pressão da Entrada)
+Pergunta para a turma: "Quem está limitando a vazão em cada passo?"
+  (Passos 3-4: a Entrada. Passo 5: o atrito no cano.)
+
+---------------------------------------------------------------------
+ SLIDE 8 - Bomba Centrífuga                                  [2 min]
+---------------------------------------------------------------------
+Conteúdo (aba Geral):
+  - Acionamento do motor (0-100%). ATENÇÃO: a bomba nova começa em 0%
+    (desligada). Liga por duplo clique ou pelo slider.
+  - Vazão nominal máx. (padrão 162 m³/h = 45 L/s) e Carga máxima da
+    curva (padrão 5 bar): definem a curva da bomba
+  - Leituras: vazão atual, aumento de pressão atual, potência
+    hidráulica, potência no eixo, pressão na entrada e na saída
+  - Com o controle de nível do tanque ativo, a bomba fica travada em
+    100% (aviso em vermelho no painel)
+Visual: print do painel da bomba + mini-gráfico da curva (do
+        Monitoramento) com o ponto de operação.
+Fala: "Bomba desligada não deixa passar fluido: ela funciona como um
+       bloqueio na linha."
+
+---------------------------------------------------------------------
+ SLIDE 9 - Válvula de Controle                               [2 min]
+---------------------------------------------------------------------
+Conteúdo (aba Geral):
+  - Abertura (0-100%). ATENÇÃO: a válvula nova começa FECHADA (0%).
+    Abre por duplo clique ou pelo slider.
+  - Abertura efetiva (%): onde a haste está de fato
+  - Atraso do atuador (s): tempo morto entre o comando e o movimento
+    (padrão 0 = instantâneo)
+  - Leituras: vazão atual e queda de pressão atual
+  - Sob controle de nível do tanque, a abertura é comandada
+    automaticamente e o slider fica bloqueado
+Visual: print do painel da válvula + gráfico do Monitoramento (curva de
+        vazão por abertura com o ponto operacional).
+Fala: "Erro número 1 de quem começa: montar tudo, dar play e não sair
+       nada. Quase sempre é bomba em 0% ou válvula fechada."
+
+=====================================================================
+ >> PRÁTICA 3 - Entrada -> Bomba -> Válvula -> Saída         [6 min]
+=====================================================================
+Slide de prática:
+  1. Limpar Área. Montar Entrada -> Bomba -> Válvula -> Saída
+     (valores padrão em tudo).
+  2. Iniciar. Quanto está escoando? Por quê?
+  3. Ligar a bomba (duplo clique) e abrir a válvula em 100%.
+  4. Anotar vazão e queda de pressão da válvula com abertura
+     100%, 50% e 20%.
+  5. Desligar a bomba (duplo clique) e ver o que acontece.
+Resultado esperado (pressão em bar):
+  - Passo 2: 0 m³/h (bomba em 0% e válvula fechada)
+  - Bomba ligada, aumento de pressão ~4,8 bar:
+        Abertura 100% -> 32 m³/h, ΔP válvula ~0,05 bar
+        Abertura  50% -> 32 m³/h, ΔP válvula ~1,6 bar
+        Abertura  20% -> 23 m³/h, ΔP válvula ~6,4 bar
+  - Passo 5: vazão vai a 0
+Ponto de discussão: em 100% e 50% a vazão é a mesma porque quem limita
+é a Entrada (32 m³/h); a válvula só absorve a pressão que sobra. Só em
+20% a válvula passa a mandar na vazão.
+Desafio extra (quem terminar antes, pular se estiver atrasado):
+  - Apagar a bomba e ligar Entrada -> Válvula -> Saída direto. Com
+    abertura 20%, a vazão cai para ~11 m³/h (sem bomba só há 1,5 bar
+    para vencer a válvula). Compare com os 23 m³/h com bomba.
+
+---------------------------------------------------------------------
+ SLIDE 10 - Tanque de Fluido                                 [2 min]
+---------------------------------------------------------------------
+Conteúdo (aba Geral):
+  - Editáveis: Capacidade total (padrão 1000 L = 1 m³), Volume atual
+    (começa vazio), Altura útil (padrão 2,4 m)
+  - Leituras: pressão no fundo, nível do líquido, vazão de entrada e de
+    saída, vazão de transbordo, tempo de residência, fluido, densidade
+    e temperatura
+  - Por padrão o tanque é aberto (atmosférico): a saída é empurrada só
+    pela coluna de líquido. Isso desacopla a pressão de montante.
+  - Se a saída não dá conta, o nível sobe até 100% e o excedente sai
+    como transbordo.
+Visual: print do tanque no canvas (nível desenhado) + painel com nível e
+        transbordo destacados.
+Fala: "O tanque é o primeiro componente com memória: ele demora para
+       chegar ao regime. Usem a velocidade 5x ou 10x."
+
+---------------------------------------------------------------------
+ SLIDE 11 - Controle de nível (ponto de ajuste)              [2 min]
+---------------------------------------------------------------------
+Conteúdo:
+  - No painel do tanque, bloco "Controle de nível": caixa de ativação e
+    "Ponto de ajuste" (0-100% do nível)
+  - Precisa de uma válvula a jusante do tanque para atuar; sem ela, a
+    ativação fica bloqueada e o painel explica o motivo
+  - Ativo, o controlador modula a abertura da válvula de saída para
+    manter o nível no ponto de ajuste; bombas ficam fixas em 100%
+  - Se nem com a válvula toda aberta o nível se sustenta, aparece no
+    topo o aviso vermelho "Saída Saturada no Set Point"
+Visual: diagrama simples: Entrada -> Tanque (linha tracejada do nível
+        "SP 50%") -> Válvula (seta "abertura automática") -> Saída.
+Fala: a sintonia do controlador (ganhos) fica na aba Avançado; hoje usamos
+      o padrão, que já converge sem oscilar.
+
+=====================================================================
+ >> PRÁTICA 4 - Tanque com ponto de ajuste                   [6 min]
+=====================================================================
+Slide de prática:
+  1. Limpar Área. Montar Entrada -> Tanque -> Válvula -> Saída.
+  2. Abrir a válvula em 100%. Velocidade 10x. Iniciar.
+  3. Esperar o regime permanente. Em que nível o tanque estabiliza?
+  4. Fechar a válvula para 20%. O que acontece com o nível?
+  5. Ativar o controle de nível com ponto de ajuste 50%.
+     Em quanto fica a abertura da válvula?
+Resultado esperado:
+  - Passo 3: nível estabiliza em ~23% com 32 m³/h entrando e saindo
+  - Passo 4: nível sobe até 100% e o tanque transborda ~28 m³/h
+    (a válvula só deixa passar ~4 m³/h)
+  - Passo 5: nível converge para 50%, válvula se ajusta sozinha em ~88%
+    de abertura, 32 m³/h saindo
+Desafio extra (pular se atrasado):
+  - Com o controle ativo, subir a Vazão máxima da Entrada para 100 m³/h.
+    A válvula vai a 100%, o nível chega a 100% e transborda (~33 m³/h):
+    aparece o aviso "Saída Saturada no Set Point". Discutir: o controle
+    não faz milagre se o equipamento é pequeno.
+
+---------------------------------------------------------------------
+ SLIDE 12 - Monitoramento                                    [2 min]
+---------------------------------------------------------------------
+Conteúdo:
+  - Clicar num componente ou cano mostra o gráfico dele embaixo das
+    propriedades:
+      Tanque ... nível/volume no tempo
+      Bomba .... curva da bomba com o ponto de operação
+      Válvula .. curva por abertura com o ponto operacional
+      Cano ..... pressão ao longo da distância (canos em série são
+                 agrupados num perfil contínuo)
+  - "Expandir" abre o Monitoramento Detalhado: clique em outro
+    componente para comparar os 2 últimos gráficos lado a lado
+  - "Fechar Gráfico" volta ao modo compacto
+Visual: print do Monitoramento Detalhado com tanque e válvula lado a lado.
+
+---------------------------------------------------------------------
+ SLIDE 13 - Avisos e diagnósticos                          [1,5 min]
+---------------------------------------------------------------------
+Conteúdo:
+  - Faixa de diagnóstico no topo do canvas: avisa problemas de
+    topologia, por exemplo malha fechada sem Entrada, Saída ou Tanque
+  - Aviso vermelho "Saída Saturada no Set Point" (Prática 4)
+  - Indicador de regime: mostra também qual variável ainda está mudando
+    mais (passar o mouse por cima)
+  - Passar o mouse sobre qualquer campo do painel mostra a explicação
+    dele (tooltip). Usem isso no lugar de decorar.
+Visual: print da faixa de diagnóstico e do aviso de saturação.
+
+---------------------------------------------------------------------
+ SLIDE 14 - Salvar, abrir e exportar                       [1,5 min]
+---------------------------------------------------------------------
+Conteúdo:
+  - Exportar planta -> baixa a planta inteira em .json (componentes,
+    canos, propriedades). É o "salvar".
+  - Importar planta -> abre um .json salvo. É o "abrir".
+  - Exportar dados -> planilha (.xls) com o estado atual de componentes
+    e canos, nas unidades de exibição escolhidas. Bom para relatório.
+  - Extras de interface: "Inglês" troca o idioma; botão no canto troca
+    tema claro/escuro (as duas escolhas ficam salvas no navegador)
+Visual: os 3 botões do cabeçalho com setas e o ícone do arquivo gerado.
+Fala: "Não existe salvamento automático. Exportem a planta antes de
+       fechar a aba."
+
+=====================================================================
+ >> PRÁTICA 5 - Comparar gráficos e salvar a planta          [3 min]
+=====================================================================
+Slide de prática (usar a planta da Prática 4):
+  1. Clicar no tanque, depois em "Expandir"; clicar na válvula para
+     comparar os dois gráficos
+  2. Exportar planta (.json)
+  3. Exportar dados (.xls) e abrir no Excel/LibreOffice
+  4. Limpar Área e depois Importar planta com o .json salvo
+Resultado esperado: a planta volta idêntica, com o controle de nível
+ativo e as mesmas propriedades.
+Desafio extra: quem terminar, faz o bônus do Trocador (slide 17).
+
+---------------------------------------------------------------------
+ SLIDE 15 - Recapitulação                                  [1,5 min]
+---------------------------------------------------------------------
+Conteúdo (checklist para montar qualquer planta):
+  1. Fronteiras: toda planta começa numa Entrada e termina numa Saída
+  2. Conectar sempre porta de saída -> porta de entrada
+  3. Bomba nova = 0%, válvula nova = fechada. Ligue antes do play.
+  4. Leia o painel: quem está limitando a vazão?
+  5. Espere o "Regime permanente" antes de anotar valores
+  6. Exporte a planta antes de fechar
+Visual: checklist com ícones.
+
+---------------------------------------------------------------------
+ SLIDE 16 - Dúvidas e próximos passos                        [1 min]
+---------------------------------------------------------------------
+Conteúdo:
+  - Perguntas
+  - Próxima aula (sugestão): aba Avançado (perfis de válvula, curva e
+    cavitação da bomba, tanque fechado, sintonia do controlador),
+    altura relativa e importação do DWSIM
+  - Material: repositório e docs/ (Documentaçao-GAAPVL.md)
+
+---------------------------------------------------------------------
+ SLIDE 17 - BÔNUS: Trocador de Calor          [1 min, só se sobrar tempo]
+---------------------------------------------------------------------
+Conteúdo (aba Geral, modo utilidade = uma corrente só):
+  - Ligado em Entrada -> Trocador (portas da Corrente 1) -> Saída, troca
+    calor com uma utilidade na Temperatura de serviço (padrão 80 °C)
+  - Editáveis: Temperatura de serviço, Área de troca (padrão 1 m²),
+    coeficiente U (padrão 2500 W/m²·K) e UA (= U x A)
+  - Leituras: calor trocado, efetividade, temperaturas de entrada e
+    saída, ΔT e queda de pressão
+  - Gráfico: perfil de temperatura ao longo do trocador
+Mini-exercício (para quem terminou a Prática 5):
+  - Água a 25 °C, 32 m³/h, serviço 80 °C:
+        Área  1 m² -> saída ~28,6 °C (efetividade ~7%)
+        Área  5 m² -> saída ~40,8 °C (~29%)
+        Área 20 m² -> saída ~65,7 °C (~74%)
+  - Conectar uma segunda corrente (portas 2) e o modo de duas correntes
+    fica para a aula avançada.
+
+
+=====================================================================
+ APÊNDICE A - Problemas comuns na sala e como resolver
+=====================================================================
+  Sintoma                                Causa / solução
+  -------------------------------------  -------------------------------
+  Tela abre mas nada arrasta/funciona    index.html aberto direto do
+                                         disco. Usar Live Server ou
+                                         python -m http.server
+  Gráficos não aparecem                  Sem internet (Chart.js vem do
+                                         CDN)
+  Simulação roda e vazão é 0             Bomba em 0% ou válvula fechada;
+                                         cano ligado ao contrário
+                                         (sempre saída -> entrada)
+  Não consigo ativar o controle de nível Falta válvula a jusante do
+                                         tanque
+  Slider da válvula/bomba não mexe       Controle de nível ativo: ela é
+                                         comandada pelo tanque
+  Números diferentes do slide            Unidade de pressão em kPa (o
+                                         padrão); trocar para bar no
+                                         painel geral
+  Tanque demora demais                   Velocidade 5x ou 10x no painel
+                                         geral
+  Apaguei algo sem querer                Ctrl+Z
+
+=====================================================================
+ APÊNDICE B - Valores padrão (para o instrutor)
+=====================================================================
+  Entrada ...... 1,5 bar | vazão máx. 32 m³/h | água 25 °C
+  Saída ........ contrapressão 0 bar
+  Cano ......... diâmetro 80 mm | comprimento 0 m (ideal)
+  Bomba ........ acionamento 0% | vazão nominal 162 m³/h | carga máx. 5 bar
+  Válvula ...... abertura 0% | atraso do atuador 0 s
+  Tanque ....... 1000 L | altura útil 2,4 m | vazio | aberto | SP 50% inativo
+  Trocador ..... serviço 80 °C | área 1 m² | U 2500 W/m²·K
+  Unidades ..... kPa, m³/h, m, m³, °C | velocidade 1x
+  Os resultados esperados das práticas foram obtidos rodando o motor do
+  simulador com esses padrões (Altura relativa desligada). Variações de
+  ±1 na última casa são normais conforme o tempo de espera.
