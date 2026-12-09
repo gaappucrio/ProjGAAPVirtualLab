@@ -1904,7 +1904,8 @@ test('fonte e dreno aceitam pressão manométrica negativa (vácuo) até o zero 
     const { setPresentationEngine } = await import('../js/presentation/context/PresentationEngineContext.js');
     const { SOURCE_PROPERTIES_PRESENTER, SINK_PROPERTIES_PRESENTER } = await import('../js/presentation/properties/component/BoundaryComponentPropertiesPresenter.js');
     const { InputValidator } = await import('../js/presentation/validation/InputValidator.js');
-    const { setUnitPreference } = await import('../js/presentation/units/DisplayUnits.js');
+    const { setUnitPreference, getUnitPreferences } = await import('../js/presentation/units/DisplayUnits.js');
+    const prevPressao = getUnitPreferences().pressure;
 
     // Validador: vácuo até −Patm; a validação comum (não manométrica) segue sem negativos.
     assert.equal(InputValidator.validateGaugePressure(-0.6, 20, 'P').valid, true);
@@ -1958,30 +1959,30 @@ test('fonte e dreno aceitam pressão manométrica negativa (vácuo) até o zero 
         campoFonte.disparar('change');
         approx(fonte.pressaoFonteBar, -0.51, 1e-12, 'fonte sob vácuo');
     } finally {
-        setUnitPreference('pressure', 'kpa');
+        setUnitPreference('pressure', prevPressao);
         setPresentationEngine(null);
         global.document = prevDoc;
     }
 });
 
-test('unidades de pressão: "(g)" = manométrica (padrão), "abs" = absoluta; ΔP e pressões absolutas na base não levam Patm', async () => {
+test('unidades de pressão: sufixo "g" = manométrica, sem sufixo = absoluta (padrão); ΔP e pressões absolutas na base não levam Patm', async () => {
     const du = await import('../js/presentation/units/DisplayUnits.js');
     const anterior = du.getUnitPreferences().pressure;
     try {
-        assert.equal(anterior, 'kpa', 'padrão = kPa manométrica (1,5 bar na planta = 150 kPa)');
+        assert.equal(anterior, 'kpaabs', 'padrão = kPa absoluta (1,5 bar manométrico na planta = 251,325 kPa)');
         const casos = [
-            ['kpa', 'kPa (g)', 'kPa', 'kPa abs', 0, 0],
-            ['kpaabs', 'kPa abs', 'kPa', 'kPa abs', 0, 101.325],
-            ['bar', 'bar (g)', 'bar', 'bar abs', 2, 2],
-            ['barabs', 'bar abs', 'bar', 'bar abs', 2, 3.01325],
-            ['psi', 'psi (g)', 'psi', 'psi abs', 1, 14.5037738],
-            ['psiabs', 'psi abs', 'psi', 'psi abs', 0, 14.6959488]
+            ['kpa', 'kPag', 'kPa', 'kPa', 0, 0],
+            ['kpaabs', 'kPa', 'kPa', 'kPa', 0, 101.325],
+            ['bar', 'barg', 'bar', 'bar', 2, 2],
+            ['barabs', 'bar', 'bar', 'bar', 2, 3.01325],
+            ['psi', 'psig', 'psi', 'psi', 1, 14.5037738],
+            ['psiabs', 'psi', 'psi', 'psi', 0, 14.6959488]
         ];
         for (const [id, simbolo, simboloPlano, simboloAbsBase, baseBar, esperado] of casos) {
             du.setUnitPreference('pressure', id);
             assert.equal(du.getUnitSymbol('pressure'), simbolo);
             assert.equal(du.getUnitSymbol('pressureDiff'), simboloPlano, 'ΔP não tem referência');
-            assert.equal(du.getUnitSymbol('pressureBaseAbs'), simboloAbsBase, 'Pvap/Patm dizem "abs" para não se confundir com a manométrica');
+            assert.equal(du.getUnitSymbol('pressureBaseAbs'), simboloAbsBase, 'Pvap/Patm usam o símbolo absoluto (sem sufixo)');
             assert.ok(Math.abs(du.toDisplayValue('pressure', baseBar) - esperado) < 1e-4, `${id}: ${du.toDisplayValue('pressure', baseBar)} ≠ ${esperado}`);
             // ida e volta
             assert.ok(Math.abs(du.toBaseValue('pressure', du.toDisplayValue('pressure', 1.7)) - 1.7) < 1e-12);

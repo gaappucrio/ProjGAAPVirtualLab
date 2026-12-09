@@ -26,7 +26,7 @@ const EXPORT_METADATA_COLUMNS = [
 
 // Tipo de cada coluna de pressão em bar, declarado explicitamente (sem inferir pelo nome da coluna):
 // 'gauge' = manométrica (segue a unidade de pressão escolhida), 'absolute' = absoluta já na base
-// (vapor e atmosférica: só o fator da unidade, rótulo "abs") e 'difference' = ΔP/carga (só o fator).
+// (vapor e atmosférica: só o fator da unidade, rótulo absoluto sem sufixo) e 'difference' = ΔP/carga (só o fator).
 export const PRESSURE_COLUMN_KINDS = Object.freeze({
     'Pressão de entrada atual (bar)': 'gauge',
     'Pressão de saída atual (bar)': 'gauge',

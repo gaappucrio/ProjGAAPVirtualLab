@@ -55,7 +55,7 @@ function restorePropertyPanelContextState(contextKey, { onAfterRestore } = {}) {
 export function setupPropertyPanelController({ engine, monitorController } = {}) {
     propertyPanelEngine = engine;
     setPresentationEngine(engine);
-    // As unidades "abs" somam a Patm do fluido operante (1,01325 bar no padrão).
+    // As unidades absolutas (sem sufixo "g") somam a Patm do fluido operante (1,01325 bar no padrão).
     setDisplayAtmosphericPressureBar(engine?.fluidoOperante?.pressaoAtmosfericaBar);
 
     function renderDefaultProperties() {

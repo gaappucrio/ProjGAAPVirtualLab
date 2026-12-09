@@ -91,19 +91,19 @@ test('ConnectionModel: id explícito conn-NNNN avança o contador (sem ids dupli
 
 // --- 5. rótulos de pressão ------------------------------------------------------------------------------
 
-test('unidades de pressão: manométricas rotuladas "(g)", absolutas "abs" e diferenças sem sufixo', () => {
+test('unidades de pressão: manométricas com sufixo "g", absolutas e diferenças sem sufixo', () => {
     const rotulos = Object.fromEntries(getUnitOptions('pressure').map((option) => [option.id, option.label]));
-    assert.equal(rotulos.kpa, 'kPa (g)');
-    assert.equal(rotulos.bar, 'bar (g)');
-    assert.equal(rotulos.psi, 'psi (g)');
-    assert.equal(rotulos.kpaabs, 'kPa abs');
-    assert.equal(rotulos.barabs, 'bar abs');
-    assert.equal(rotulos.psiabs, 'psi abs');
+    assert.equal(rotulos.kpa, 'kPag');
+    assert.equal(rotulos.bar, 'barg');
+    assert.equal(rotulos.psi, 'psig');
+    assert.equal(rotulos.kpaabs, 'kPa');
+    assert.equal(rotulos.barabs, 'bar');
+    assert.equal(rotulos.psiabs, 'psi');
 
     withUnits({ pressure: 'bar' }, () => {
-        assert.equal(getUnitSymbol('pressure'), 'bar (g)');
+        assert.equal(getUnitSymbol('pressure'), 'barg');
         assert.equal(getUnitSymbol('pressureDiff'), 'bar');
-        assert.equal(getUnitSymbol('pressureBaseAbs'), 'bar abs');
+        assert.equal(getUnitSymbol('pressureBaseAbs'), 'bar');
     });
 });
 
@@ -171,15 +171,15 @@ test('validação: mensagens trazem min/max na unidade de exibição do campo', 
     withUnits({ pressure: 'kpa' }, () => {
         const abaixo = InputValidator.validateGaugePressure(-5, 20, 'Pressão', 1.01325, 'pressure');
         assert.equal(abaixo.valid, false);
-        assert.match(abaixo.error, /-101\.325 kPa \(g\)/);
+        assert.match(abaixo.error, /-101\.325 kPag/);
         assert.doesNotMatch(abaixo.error, /-1\.01325/);
 
         const acima = InputValidator.validateGaugePressure(25, 20, 'Pressão', 1.01325, 'pressure');
-        assert.match(acima.error, /2000 kPa \(g\)/);
+        assert.match(acima.error, /2000 kPag/);
     });
     withUnits({ pressure: 'barabs' }, () => {
         const abaixo = InputValidator.validateGaugePressure(-5, 20, 'Pressão', 1.01325, 'pressure');
-        assert.match(abaixo.error, /0 bar abs/, 'o zero absoluto aparece como 0 bar abs');
+        assert.match(abaixo.error, /0 bar$/, 'o zero absoluto aparece como 0 bar');
     });
     withUnits({ flow: 'm3h' }, () => {
         const acima = InputValidator.validateFlow(200, 100, 'Vazão', 'flow');

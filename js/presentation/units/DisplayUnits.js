@@ -1,11 +1,11 @@
 // Preferencias e conversoes de exibicao da interface.
 
 const DEFAULT_P_ATM_DISPLAY_BAR = 1.01325;
-// Patm usada para somar/subtrair nas unidades "abs". Segue a Patm do fluido operante quando a UI informa.
+// Patm usada para somar/subtrair nas unidades absolutas (sem sufixo "g"). Segue a Patm do fluido operante quando a UI informa.
 let displayAtmosphericBar = DEFAULT_P_ATM_DISPLAY_BAR;
 
 // factor: unidade por bar. plainSymbol: símbolo sem referência (usado em ΔP e em pressões já absolutas na base).
-// As unidades manométricas levam o rótulo "(g)" e as absolutas "abs"; ΔP usa plainSymbol (sem sufixo).
+// As unidades manométricas levam o sufixo "g" (kPag) e as absolutas não levam sufixo (kPa); ΔP usa plainSymbol.
 function pressureUnit(label, plainSymbol, factor, step, digits, absolute) {
     return {
         label,
@@ -20,18 +20,19 @@ function pressureUnit(label, plainSymbol, factor, step, digits, absolute) {
 }
 
 const UNIT_CONFIG = {
-    // Pressão: "(g)" = manométrica (padrão; 1,5 bar na planta aparece como 150 kPa (g)). "abs" = absoluta
-    // (Patm somada na exibição, como o DWSIM guarda). O estado interno do solver continua manométrico em bar.
+    // Pressão: sem sufixo = absoluta (padrão; Patm somada na exibição, como o DWSIM guarda; 1,5 bar
+    // manométrico na planta aparece como 251,3 kPa). Sufixo "g" = manométrica (kPag, barg, psig).
+    // O estado interno do solver continua manométrico em bar.
     pressure: {
         label: 'Pressão',
-        default: 'kpa',
+        default: 'kpaabs',
         units: {
-            kpa: pressureUnit('kPa (g)', 'kPa', 100, 1, 1, false),
-            kpaabs: pressureUnit('kPa abs', 'kPa', 100, 1, 1, true),
-            bar: pressureUnit('bar (g)', 'bar', 1, 0.05, 2, false),
-            barabs: pressureUnit('bar abs', 'bar', 1, 0.05, 2, true),
-            psi: pressureUnit('psi (g)', 'psi', 14.5037738, 0.5, 1, false),
-            psiabs: pressureUnit('psi abs', 'psi', 14.5037738, 0.5, 1, true),
+            kpa: pressureUnit('kPag', 'kPa', 100, 1, 1, false),
+            kpaabs: pressureUnit('kPa', 'kPa', 100, 1, 1, true),
+            bar: pressureUnit('barg', 'bar', 1, 0.05, 2, false),
+            barabs: pressureUnit('bar', 'bar', 1, 0.05, 2, true),
+            psi: pressureUnit('psig', 'psi', 14.5037738, 0.5, 1, false),
+            psiabs: pressureUnit('psi', 'psi', 14.5037738, 0.5, 1, true),
             mca: pressureUnit('mca', 'mca', 1 / 0.0980665, 0.1, 2, false)
         }
     },
@@ -84,11 +85,11 @@ const listeners = new Set();
 
 function getUnitEntry(category) {
     if (category === 'pressureBaseAbs') {
-        // Pressões que já são absolutas na base (vapor, atmosférica): só o fator, e o rótulo diz "abs"
-        // para não se confundir com a pressão manométrica que usa o mesmo símbolo.
+        // Pressões que já são absolutas na base (vapor, atmosférica): só o fator, com o símbolo absoluto
+        // (sem sufixo). A mca só existe manométrica, então ali o rótulo diz "abs" para não confundir.
         const selected = UNIT_CONFIG.pressure.units[unitPreferences.pressure];
         if (!selected) return null;
-        const label = `${selected.plainSymbol} abs`;
+        const label = unitPreferences.pressure === 'mca' ? 'mca abs' : selected.plainSymbol;
         return {
             label,
             symbol: label,
