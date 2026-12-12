@@ -27,6 +27,7 @@ function createPlant() {
     engine.usarAlturaRelativa = false;
 
     const fonte = new FonteLogica('F-01', 'inlet-01', 0, 0);
+    fonte.pressaoFonteBar = 1.5; // fixa a pressão: o teste não depende do padrão da fonte nova
     const dreno = new DrenoLogico('D-01', 'outlet-01', 160, 0);
     fonte.pressaoFonteBar = 2;
     fonte.vazaoMaxima = 40;
@@ -182,6 +183,7 @@ test('rastreio: avisa sobre opção desconhecida e sugere a grafia certa', (t) =
 
 test('rastreio: resumo do payload mostra tags em vez de objetos', () => {
     const fonte = new FonteLogica('F-01', 'inlet-01', 0, 0);
+    fonte.pressaoFonteBar = 1.5; // fixa a pressão: o teste não depende do padrão da fonte nova
     const connection = new ConnectionModel({ id: 'conn-x', sourceId: 'a', targetId: 'b' });
 
     assert.equal(

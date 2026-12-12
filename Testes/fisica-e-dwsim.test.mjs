@@ -83,6 +83,7 @@ function vazaoKvDwsimLps(kv, deltaPBar, densidade = RHO_AGUA) {
 test('valvula em serie segue a equacao Kv do DWSIM e a pressao fecha no dreno', () => {
     const engine = createEngine();
     const fonte = new FonteLogica('F-serie', 'F-serie', 0, 0);
+    fonte.pressaoFonteBar = 1.5; // fixa a pressão: o teste não depende do padrão da fonte nova
     const valvula = criarValvula('V-serie', 60);
     const dreno = new DrenoLogico('D-serie', 'D-serie', 0, 0);
     fonte.pressaoFonteBar = 1.0;
@@ -102,6 +103,7 @@ test('valvula em serie segue a equacao Kv do DWSIM e a pressao fecha no dreno', 
 test('ramos em paralelo veem o mesmo deltaP e dividem a vazao na proporcao dos Cv', () => {
     const engine = createEngine();
     const fonte = new FonteLogica('F-par', 'F-par', 0, 0);
+    fonte.pressaoFonteBar = 1.5; // fixa a pressão: o teste não depende do padrão da fonte nova
     const valvulaA = criarValvula('V-par-A', 100);
     const valvulaB = criarValvula('V-par-B', 50);
     const dreno = new DrenoLogico('D-par', 'D-par', 0, 0);
@@ -124,6 +126,7 @@ test('ramos em paralelo veem o mesmo deltaP e dividem a vazao na proporcao dos C
 test('bomba seguida de valvula opera na intersecao das curvas da bomba e do sistema', () => {
     const engine = createEngine();
     const fonte = new FonteLogica('F-bomba', 'F-bomba', 0, 0);
+    fonte.pressaoFonteBar = 1.5; // fixa a pressão: o teste não depende do padrão da fonte nova
     const bomba = new BombaLogica('P-bomba', 'P-bomba', 0, 0);
     const valvula = criarValvula('V-bomba', 160);
     const dreno = new DrenoLogico('D-bomba', 'D-bomba', 0, 0);
@@ -160,6 +163,7 @@ function montarBombaNpsha({ realista }) {
     const engine = createEngine();
     engine.usarNpshaRealista = realista;
     const fonte = new FonteLogica('F-npsh', 'F-npsh', 0, 0);
+    fonte.pressaoFonteBar = 1.5; // fixa a pressão: o teste não depende do padrão da fonte nova
     const bomba = new BombaLogica('P-npsh', 'P-npsh', 0, 0);
     const valvula = criarValvula('V-npsh', 160);
     const dreno = new DrenoLogico('D-npsh', 'D-npsh', 0, 0);
@@ -215,6 +219,7 @@ test('NPSHa realista (opcao): carga estatica absoluta + v^2/2g na velocidade do 
 test('tanque aberto atinge o nivel de regime de Torricelli', () => {
     const engine = createEngine();
     const fonte = new FonteLogica('F-torr', 'F-torr', 0, 0);
+    fonte.pressaoFonteBar = 1.5; // fixa a pressão: o teste não depende do padrão da fonte nova
     const tanque = new TanqueLogico('T-torr', 'T-torr', 0, 0);
     tanque.tipoTanque = 'atmosferico';
     const dreno = new DrenoLogico('D-torr', 'D-torr', 0, 0);
@@ -247,6 +252,7 @@ test('tanque aberto atinge o nivel de regime de Torricelli', () => {
 test('inercia do fluido: tubo longo acelera conforme dQ/dt = A/(rho L) * deltaP', () => {
     const engine = createEngine();
     const fonte = new FonteLogica('F-inercia', 'F-inercia', 0, 0);
+    fonte.pressaoFonteBar = 1.5; // fixa a pressão: o teste não depende do padrão da fonte nova
     const dreno = new DrenoLogico('D-inercia', 'D-inercia', 0, 0);
     fonte.pressaoFonteBar = 1.0;
     fonte.vazaoMaxima = 500;
@@ -275,6 +281,7 @@ test('inercia do fluido: tubo longo acelera conforme dQ/dt = A/(rho L) * deltaP'
 test('valvula fechada retem a pressao de montante como um manometro real', () => {
     const engine = createEngine();
     const fonte = new FonteLogica('F-fechada', 'F-fechada', 0, 0);
+    fonte.pressaoFonteBar = 1.5; // fixa a pressão: o teste não depende do padrão da fonte nova
     const valvula = criarValvula('V-fechada', 100);
     const dreno = new DrenoLogico('D-fechada', 'D-fechada', 0, 0);
     fonte.pressaoFonteBar = 2.0;
@@ -296,6 +303,7 @@ test('vaso fechado com colchao de gas enche ate equilibrar a pressao de alimenta
     const engine = createEngine();
     engine.setUsarTanqueReal(true); // colchão de gás: toggle "Tanque real" ligado
     const fonte = new FonteLogica('F-vaso', 'F-vaso', 0, 0);
+    fonte.pressaoFonteBar = 1.5; // fixa a pressão: o teste não depende do padrão da fonte nova
     const vaso = new TanqueLogico('T-vaso', 'T-vaso', 0, 0);
     fonte.pressaoFonteBar = 2.0;
     fonte.vazaoMaxima = 5;
@@ -322,6 +330,7 @@ function montarVasoTravado(aberturaSaida) {
     const engine = createEngine();
     engine.setUsarTanqueReal(true); // colchão de gás: toggle "Tanque real" ligado
     const fonte = new FonteLogica(`F-trava-${aberturaSaida}`, 'F', 0, 0);
+    fonte.pressaoFonteBar = 1.5; // fixa a pressão: o teste não depende do padrão da fonte nova
     const vaso = new TanqueLogico(`T-trava-${aberturaSaida}`, 'T', 200, 0);
     const valvula = criarValvula(`V-trava-${aberturaSaida}`, 5);
     const dreno = new DrenoLogico(`D-trava-${aberturaSaida}`, 'D', 600, 0);
@@ -379,6 +388,7 @@ test('vaso fechado enche ate o equilibrio de Boyle sem ultrapassa-lo (colchao im
     const engine = createEngine();
     engine.setUsarTanqueReal(true); // colchão de gás: toggle "Tanque real" ligado
     const fonte = new FonteLogica('F-boyle-impl', 'F', 0, 0);
+    fonte.pressaoFonteBar = 1.5; // fixa a pressão: o teste não depende do padrão da fonte nova
     const vaso = new TanqueLogico('T-boyle-impl', 'T', 200, 0);
     fonte.pressaoFonteBar = 5;
     fonte.vazaoMaxima = 10;
@@ -423,7 +433,9 @@ test('vaso fechado nos casos dificeis do colchao: massa conservada e estados ati
     const duas = createEngine();
     duas.setUsarTanqueReal(true); // colchão de gás: toggle "Tanque real" ligado
     const f1 = new FonteLogica('F-duas-1', 'F', 0, 0);
+    f1.pressaoFonteBar = 1.5; // fixa a pressão: o teste não depende do padrão da fonte nova
     const f2 = new FonteLogica('F-duas-2', 'F', 0, 200);
+    f2.pressaoFonteBar = 1.5; // fixa a pressão: o teste não depende do padrão da fonte nova
     const travado = vasoDe('T-duas', 979.9);
     f1.pressaoFonteBar = 100;
     f2.pressaoFonteBar = 80;
@@ -479,6 +491,7 @@ test('vaso fechado nos casos dificeis do colchao: massa conservada e estados ati
     const iguais = createEngine();
     iguais.setUsarTanqueReal(true); // colchão de gás: toggle "Tanque real" ligado
     const fonteIgual = new FonteLogica('F-igual', 'F', 0, 0);
+    fonteIgual.pressaoFonteBar = 1.5; // fixa a pressão: o teste não depende do padrão da fonte nova
     const vasoIgual = vasoDe('T-igual', 979.5);
     fonteIgual.pressaoFonteBar = 100;
     fonteIgual.vazaoMaxima = 5;
@@ -494,6 +507,7 @@ test('vaso fechado nos casos dificeis do colchao: massa conservada e estados ati
     const isolado = createEngine();
     isolado.setUsarTanqueReal(true); // colchão de gás: toggle "Tanque real" ligado
     const fonteIsolado = new FonteLogica('F-isolado', 'F', 0, 0);
+    fonteIsolado.pressaoFonteBar = 1.5; // fixa a pressão: o teste não depende do padrão da fonte nova
     const valvulaIsolado = criarValvula('V-isolado', 100);
     const vasoIsolado = vasoDe('T-isolado', 979);
     fonteIsolado.pressaoFonteBar = 100;
@@ -513,6 +527,7 @@ test('vaso fechado nos casos dificeis do colchao: massa conservada e estados ati
     const rapido = createEngine();
     rapido.setUsarTanqueReal(true); // colchão de gás: toggle "Tanque real" ligado
     const fonte = new FonteLogica('F-rapido', 'F', 0, 0);
+    fonte.pressaoFonteBar = 1.5; // fixa a pressão: o teste não depende do padrão da fonte nova
     const enchendo = vasoDe('T-rapido', 900);
     fonte.pressaoFonteBar = 50;
     fonte.vazaoMaxima = 1000;
@@ -527,8 +542,10 @@ test('vaso cheio e fonte no teto em ramos separados: os dois tetos ficam ativos,
     const engine = createEngine();
     engine.setUsarTanqueReal(true); // colchão de gás: toggle "Tanque real" ligado
     const fonteVaso = new FonteLogica('F-pp-1', 'F', 0, 0);
+    fonteVaso.pressaoFonteBar = 1.5; // fixa a pressão: o teste não depende do padrão da fonte nova
     const vaso = new TanqueLogico('T-pp', 'T', 200, 0);
     const fonteDreno = new FonteLogica('F-pp-2', 'F', 0, 200);
+    fonteDreno.pressaoFonteBar = 1.5; // fixa a pressão: o teste não depende do padrão da fonte nova
     const dreno = new DrenoLogico('D-pp', 'D', 200, 200);
     fonteVaso.pressaoFonteBar = 100;
     fonteVaso.vazaoMaxima = 50;
@@ -572,6 +589,7 @@ test('vaso travado destrava quando a alimentacao cai e a saida abre, sem perder 
 test('tanque aberto continua transbordando pelo ladrao, sem o teto de entrada do vaso fechado', () => {
     const engine = createEngine();
     const fonte = new FonteLogica('F-ladrao', 'F', 0, 0);
+    fonte.pressaoFonteBar = 1.5; // fixa a pressão: o teste não depende do padrão da fonte nova
     const tanque = new TanqueLogico('T-ladrao', 'T', 200, 0);
     fonte.pressaoFonteBar = 2;
     fonte.vazaoMaxima = 5;
@@ -687,6 +705,7 @@ test('Bernoulli com atrito no cano inclinado: descida, subida e cano sem vazao b
     casos.forEach(({ nome, pressaoBar, dyPx, perdaLocalK = 0, comprimentoM = CANO_BERNOULLI.comprimentoM, kDreno = 0, geometriaBocal = false }) => {
         const engine = criarEngineAlturaRelativa();
         const fonte = new FonteLogica(`F-bern-${nome}`, 'F', 0, 0);
+        fonte.pressaoFonteBar = 1.5; // fixa a pressão: o teste não depende do padrão da fonte nova
         const dreno = new DrenoLogico(`D-bern-${nome}`, 'D', 240, dyPx);
         fonte.pressaoFonteBar = pressaoBar;
         fonte.vazaoMaxima = 500;
@@ -761,6 +780,7 @@ test('referencia das perdas no bocal: cano por padrao, bocal + transicao com a g
 test('Bernoulli sem vazao: valvula fechada 2 m abaixo da fonte ve P_fonte + rho g dz', () => {
     const engine = criarEngineAlturaRelativa();
     const fonte = new FonteLogica('F-bern-est', 'F', 0, 0);
+    fonte.pressaoFonteBar = 1.5; // fixa a pressão: o teste não depende do padrão da fonte nova
     const valvula = criarValvula('V-bern-est', 100);
     const dreno = new DrenoLogico('D-bern-est', 'D', 480, 160);
     valvula.x = 240;
@@ -839,6 +859,7 @@ test('tanque fechado transmite pressao do colchao de gas aos bocais e ao diagnos
     const engine = createEngine();
     engine.setUsarTanqueReal(true); // colchão de gás: toggle "Tanque real" ligado
     const fonte = new FonteLogica('F-vaso-sp', 'F-vaso-sp', 0, 0);
+    fonte.pressaoFonteBar = 1.5; // fixa a pressão: o teste não depende do padrão da fonte nova
     const vaso = new TanqueLogico('T-vaso-sp', 'T-vaso-sp', 0, 0);
     const valvulaSaida = criarValvula('V-vaso-out', 80);
     const dreno = new DrenoLogico('D-vaso-sp', 'D-vaso-sp', 0, 0);
@@ -908,6 +929,7 @@ test('reproduz o modelo de referencia do DWSIM dinamico: alimentacao, valvula Kv
     // Mesmo fluxograma no GAAP, com tubos e bocal de perda desprezível (o DWSIM dinâmico não modela tubos).
     const engine = createEngine();
     const fonte = new FonteLogica('F-ref', 'Feed', 0, 0);
+    fonte.pressaoFonteBar = 1.5; // fixa a pressão: o teste não depende do padrão da fonte nova
     const valvulaEntrada = criarValvula('V-01', cvEntrada);
     const tanque = new TanqueLogico('T-ref', 'Tank', 0, 0);
     tanque.tipoTanque = 'atmosferico';
@@ -944,6 +966,7 @@ test('reproduz o modelo de referencia do DWSIM dinamico: alimentacao, valvula Kv
 function montarTrocadorUtilidade({ volumeInternoL = 2, vazaoLps = 1 } = {}) {
     const engine = createEngine();
     const fonte = new FonteLogica('F-hx', 'F-hx', 0, 0);
+    fonte.pressaoFonteBar = 1.5; // fixa a pressão: o teste não depende do padrão da fonte nova
     const trocador = new TrocadorCalorLogico('HX-lag', 'HX-lag', 0, 0);
     const dreno = new DrenoLogico('D-hx', 'D-hx', 0, 0);
     fonte.pressaoFonteBar = 2.0;
@@ -1012,6 +1035,7 @@ test('indicador de regime permanente: so declara regime apos o nivel estabilizar
     const dt = 0.1;
     const engine = createEngine();
     const fonte = new FonteLogica('F-ss', 'Feed', 0, 0);
+    fonte.pressaoFonteBar = 1.5; // fixa a pressão: o teste não depende do padrão da fonte nova
     const valvulaEntrada = criarValvula('V-ss-in', 40);
     const tanque = new TanqueLogico('T-ss', 'Tank', 0, 0);
     tanque.tipoTanque = 'atmosferico';
@@ -1071,8 +1095,10 @@ test('indicador de regime permanente acompanha o atraso termico do trocador', ()
 test('bomba sobe de 0 a 32 m3/h sem zerar na presenca de ramos bloqueados e cavitacao no limite da fonte', () => {
     const engine = createEngine();
     const fonte1 = new FonteLogica('F-b1', 'F-b1', 0, 100);
+    fonte1.pressaoFonteBar = 1.5; // fixa a pressão: o teste não depende do padrão da fonte nova
     const bomba1 = new BombaLogica('P-b1', 'P-b1', 200, 100);
     const fonte2 = new FonteLogica('F-b2', 'F-b2', 0, 200);
+    fonte2.pressaoFonteBar = 1.5; // fixa a pressão: o teste não depende do padrão da fonte nova
     const bomba2 = new BombaLogica('P-b2', 'P-b2', 200, 200);
     const tanque = new TanqueLogico('T-b', 'T-b', 400, 150);
     const valvulaFechada = criarValvula('V-fechada', 60);
@@ -1116,6 +1142,7 @@ test('bomba succionando de tanque alimentado a 32 m3/h estabiliza em 32 m3/h sem
     const engine = createEngine();
     engine.usarAlturaRelativa = true;
     const fonte = new FonteLogica('F-tq-b', 'F-tq-b', 0, 100);
+    fonte.pressaoFonteBar = 1.5; // fixa a pressão: o teste não depende do padrão da fonte nova
     const tanque = new TanqueLogico('T-tq-b', 'T-tq-b', 200, 100);
     const bomba = new BombaLogica('P-tq-b', 'P-tq-b', 400, 100);
     const dreno = new DrenoLogico('D-tq-b', 'D-tq-b', 600, 100);
@@ -1147,6 +1174,7 @@ test('bomba succionando de tanque alimentado a 32 m3/h estabiliza em 32 m3/h sem
 function montarBombaValvula(pressaoFonteBar) {
     const engine = createEngine();
     const fonte = new FonteLogica('F-qmax', 'F-qmax', 0, 0);
+    fonte.pressaoFonteBar = 1.5; // fixa a pressão: o teste não depende do padrão da fonte nova
     const bomba = new BombaLogica('P-qmax', 'P-qmax', 0, 0);
     const valvula = criarValvula('V-qmax', 400);
     const dreno = new DrenoLogico('D-qmax', 'D-qmax', 0, 0);
@@ -1285,6 +1313,7 @@ test('pressao manometrica abaixo da atmosfera fica negativa na valvula e no perf
 test('trocador em vacuo: pressoes de saida negativas e risco de ebulicao pela pressao absoluta', () => {
     const engine = createEngine();
     const fonte = new FonteLogica('F-vac', 'F-vac', 0, 0);
+    fonte.pressaoFonteBar = 1.5; // fixa a pressão: o teste não depende do padrão da fonte nova
     const trocador = new TrocadorCalorLogico('HX-vac', 'HX-vac', 0, 0);
     const dreno = new DrenoLogico('D-vac', 'D-vac', 0, 0);
     fonte.pressaoFonteBar = -0.5;
@@ -1412,6 +1441,7 @@ test('PSV ideal do vaso fechado: segura o gás no set, alivia o excedente com ma
     const engine = createEngine();
     engine.setUsarTanqueReal(true); // colchão de gás: toggle "Tanque real" ligado
     const fonte = new FonteLogica('F-psv', 'F', 0, 0);
+    fonte.pressaoFonteBar = 1.5; // fixa a pressão: o teste não depende do padrão da fonte nova
     const vaso = new TanqueLogico('T-psv', 'T', 200, 0);
     const valvula = criarValvula('V-psv', 5);
     const dreno = new DrenoLogico('D-psv', 'D', 600, 0);
@@ -1483,6 +1513,7 @@ test('PSV ideal do vaso fechado: segura o gás no set, alivia o excedente com ma
 function montarPlantaVasoPassante({ preCargaBar = 0.5 } = {}) {
     const engine = createEngine();
     const fonte = new FonteLogica('F-pass', 'F-pass', 0, 0);
+    fonte.pressaoFonteBar = 1.5; // fixa a pressão: o teste não depende do padrão da fonte nova
     const vaso = new TanqueLogico('T-pass', 'T-pass', 0, 0);
     const valvula = criarValvula('V-pass', 40);
     const dreno = new DrenoLogico('D-pass', 'D-pass', 0, 0);
@@ -1735,6 +1766,7 @@ test('fator de atrito: continuo em toda a faixa (sem degraus nas fronteiras do D
 test('fator de atrito: cano DN80 de 100 m perto de Re 2100 resolve em regime sem estourar as iteracoes do solver', () => {
     const engine = createEngine();
     const fonte = new FonteLogica('F-re2100', 'F-re2100', 0, 0);
+    fonte.pressaoFonteBar = 1.5; // fixa a pressão: o teste não depende do padrão da fonte nova
     const dreno = new DrenoLogico('D-re2100', 'D-re2100', 0, 0);
     fonte.vazaoMaxima = 500;
     dreno.pressaoSaidaBar = 0;
@@ -1763,6 +1795,7 @@ test('bomba aquece o fluido como o DWSIM: h(T2) = h(T1) + dP/rho, com a entalpia
     [20, 60].forEach((temperaturaC) => {
         const engine = createEngine();
         const fonte = new FonteLogica(`F-aq-${temperaturaC}`, 'F', 0, 0);
+        fonte.pressaoFonteBar = 1.5; // fixa a pressão: o teste não depende do padrão da fonte nova
         const bomba = new BombaLogica(`P-aq-${temperaturaC}`, 'P', 0, 0);
         const valvula = criarValvula(`V-aq-${temperaturaC}`, 30);
         const dreno = new DrenoLogico(`D-aq-${temperaturaC}`, 'D', 0, 0);

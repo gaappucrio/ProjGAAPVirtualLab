@@ -557,6 +557,7 @@ test('exportador: toda coluna de pressão em bar tem tipo declarado e a classifi
 test('export: coluna "Preset do fluido" mostra o nome do preset (PT e EN), não o id', () => {
     const engine = new SistemaSimulacao();
     const fonte = new FonteLogica('F-preset', 'F-preset', 0, 0);
+    fonte.pressaoFonteBar = 1.5; // fixa a pressão: o teste não depende do padrão da fonte nova
     engine.add(fonte);
     const celula = (html) => html.match(/<td>(Água|Water|agua|Personalizado|Custom)<\/td>/)?.[1];
 

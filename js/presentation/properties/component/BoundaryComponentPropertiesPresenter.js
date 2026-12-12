@@ -392,7 +392,15 @@ function applySourceFluidFromInputs(comp) {
         if (input) clearInputError(input);
     });
     errors.forEach(({ input, error }) => showInputError(input, error));
-    if (errors.length > 0) return;
+    if (errors.length > 0) {
+        // Valor recusado não fica na tela como se valesse (massa molar 0 parecia aceita): o campo volta ao
+        // valor do domínio, e o erro continua na borda e no title.
+        const textosAtuais = sourceFluidFieldValues(fluido);
+        errors.forEach(({ input }) => {
+            if (input.id in textosAtuais) input.value = textosAtuais[input.id];
+        });
+        return;
+    }
 
     const dados = {
         ...(inputName && inputName.value !== inputName.defaultValue ? { nome: InputValidator.sanitizeText(inputName.value, 50) } : {}),

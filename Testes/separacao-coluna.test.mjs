@@ -61,6 +61,7 @@ function pvManometricaBar(fluido) {
 function montarLinha({ comprimentoM, dt }) {
     const engine = createEngine();
     const fonte = new FonteLogica('F-col', 'F-col', 0, 0);
+    fonte.pressaoFonteBar = 1.5; // fixa a pressão: o teste não depende do padrão da fonte nova
     const valvula = new ValvulaLogica('V-col', 'V-col', 100, 0);
     const dreno = new DrenoLogico('D-col', 'D-col', 200, 0);
     fonte.pressaoFonteBar = 2;
@@ -159,6 +160,7 @@ test('paridade DWSIM (cano de comprimento zero): nunca abre cavidade nem emite o
 test('trocador quente em vácuo não abre cavidade: segue monofásico com o aviso de pressão de vapor', () => {
     const engine = createEngine();
     const fonte = new FonteLogica('F-vac', 'F-vac', 0, 0);
+    fonte.pressaoFonteBar = 1.5; // fixa a pressão: o teste não depende do padrão da fonte nova
     const trocador = new TrocadorCalorLogico('HX-vac', 'HX-vac', 0, 0);
     const dreno = new DrenoLogico('D-vac', 'D-vac', 0, 0);
     fonte.pressaoFonteBar = -0.5;
@@ -224,6 +226,7 @@ test('cavidade isolada atrás de válvula fechada é mantida até reabrir e depo
 test('golpe de aríete a jusante de vaso passante (padrão): cavidade abre no bocal, sem pressão abaixo do vácuo', () => {
     const engine = createEngine();
     const fonte = new FonteLogica('F-pas', 'F-pas', 0, 0);
+    fonte.pressaoFonteBar = 1.5; // fixa a pressão: o teste não depende do padrão da fonte nova
     const valvula = new ValvulaLogica('V-pas', 'V-pas', 100, 0);
     const tanque = new TanqueLogico('T-pas', 'T-pas', 200, 0);
     const dreno = new DrenoLogico('D-pas', 'D-pas', 300, 0);

@@ -1,6 +1,6 @@
 import { ComponenteFisico } from './BaseComponente.js';
 import { createFluidoFromProperties, getFluidMolarMassGMol, updateFluidoProperties } from './Fluido.js';
-import { DEFAULT_SOURCE_MAX_FLOW_LPS, DEFAULT_SOURCE_PRESSURE_BAR } from '../units/HydraulicUnits.js';
+import { DEFAULT_SOURCE_MAX_FLOW_LPS, INITIAL_SOURCE_ABSOLUTE_PRESSURE_BAR } from '../units/HydraulicUnits.js';
 
 // Grandeza em que o usuário especifica a vazão máxima da fonte. O solver sempre lê `vazaoMaxima` em L/s;
 // nos modos mássico e molar o valor digitado (kg/s ou mol/s) é o que fica fixo, e o teto em L/s é
@@ -16,7 +16,6 @@ const MODOS_VALIDOS = new Set(Object.values(MODOS_VAZAO_FONTE));
 export class FonteLogica extends ComponenteFisico {
     constructor(id, tag, x, y) {
         super(id, tag, x, y);
-        this.pressaoFonteBar = DEFAULT_SOURCE_PRESSURE_BAR;
         this.vazaoMaxima = DEFAULT_SOURCE_MAX_FLOW_LPS;
         // Valor especificado no modo atual: kg/s (mássica) ou mol/s (molar). Sem uso na volumétrica.
         this.modoVazaoMaxima = MODOS_VAZAO_FONTE.VOLUMETRICA;
@@ -24,6 +23,8 @@ export class FonteLogica extends ComponenteFisico {
         this.fluxoReal = 0;
         this.fluidoEntrada = createFluidoFromProperties();
         this.fluidoEntradaPresetId = 'agua';
+        // Fonte nova nasce a 1 bar absoluta; o estado interno é manométrico (−0,01325 bar com Patm padrão).
+        this.pressaoFonteBar = INITIAL_SOURCE_ABSOLUTE_PRESSURE_BAR - this.fluidoEntrada.pressaoAtmosfericaBar;
     }
 
     atualizarFluidoEntrada(dados = {}, { presetId = this.fluidoEntradaPresetId } = {}) {

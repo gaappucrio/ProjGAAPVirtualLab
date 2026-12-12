@@ -49,6 +49,7 @@ function createEngine() {
 test('remoção de conexão limpa estado hidráulico e índices de topologia', () => {
     const engine = createEngine();
     const fonte = new FonteLogica('F-01', 'Fonte-01', 0, 0);
+    fonte.pressaoFonteBar = 1.5; // fixa a pressão: o teste não depende do padrão da fonte nova
     const dreno = new DrenoLogico('D-01', 'Dreno-01', 120, 0);
     const connection = new ConnectionModel({ sourceId: fonte.id, targetId: dreno.id });
 
@@ -92,6 +93,7 @@ test('remoção de atuador desativa controle de nível inconsistente', () => {
 test('geometria de conexão considera altura relativa somente quando habilitada', () => {
     const engine = createEngine();
     const fonte = new FonteLogica('F-01', 'Fonte-01', 0, 0);
+    fonte.pressaoFonteBar = 1.5; // fixa a pressão: o teste não depende do padrão da fonte nova
     const tanque = new TanqueLogico('T-01', 'Tanque-01', 160, 80);
     const connection = new ConnectionModel({
         sourceId: fonte.id,
@@ -167,6 +169,7 @@ test('pausa da simulação preserva último estado hidráulico visível', () => 
 test('exportação de fluxograma completo preserva componentes, conexões e análise', () => {
     const engine = createEngine();
     const fonte = new FonteLogica('F-01', 'Entrada-01', 0, 0);
+    fonte.pressaoFonteBar = 1.5; // fixa a pressão: o teste não depende do padrão da fonte nova
     const tanque = new TanqueLogico('T-01', 'Tanque-01', 160, 0);
     const dreno = new DrenoLogico('D-01', 'Saida-01', 320, 0);
     const entradaTanque = new ConnectionModel({ id: 'C-01', sourceId: fonte.id, targetId: tanque.id });
@@ -192,6 +195,7 @@ test('exportação de fluxograma completo preserva componentes, conexões e aná
 test('trocador de calor com duas correntes no motor preserva independência hidráulica e acoplamento térmico', () => {
     const engine = createEngine();
     const fonte1 = new FonteLogica('F-01', 'Fonte-Fria', 0, 0);
+    fonte1.pressaoFonteBar = 1.5; // fixa a pressão: o teste não depende do padrão da fonte nova
     fonte1.pressaoFonteBar = 2.0;
     fonte1.atualizarFluidoEntrada({ ...FLUID_PRESETS.agua, temperatura: 15 }, { presetId: 'custom' });
 
@@ -199,6 +203,7 @@ test('trocador de calor com duas correntes no motor preserva independência hidr
     dreno1.pressaoSaidaBar = 0.5;
 
     const fonte2 = new FonteLogica('F-02', 'Fonte-Quente', 0, 100);
+    fonte2.pressaoFonteBar = 1.5; // fixa a pressão: o teste não depende do padrão da fonte nova
     fonte2.pressaoFonteBar = 2.0;
     fonte2.atualizarFluidoEntrada({ ...FLUID_PRESETS.agua, temperatura: 85 }, { presetId: 'custom' });
 
@@ -257,6 +262,7 @@ test('trocador de calor opera em contracorrente no motor com troca térmica supe
     const engine = createEngine();
 
     const fonteFria = new FonteLogica('F-FRIA', 'Fonte-Fria', 0, 0);
+    fonteFria.pressaoFonteBar = 1.5; // fixa a pressão: o teste não depende do padrão da fonte nova
     fonteFria.pressaoFonteBar = 2.0;
     fonteFria.atualizarFluidoEntrada({ ...FLUID_PRESETS.agua, temperatura: 20 }, { presetId: 'custom' });
 
@@ -264,6 +270,7 @@ test('trocador de calor opera em contracorrente no motor com troca térmica supe
     drenoFrio.pressaoSaidaBar = 0.5;
 
     const fonteQuente = new FonteLogica('F-QUENTE', 'Fonte-Quente', 0, 100);
+    fonteQuente.pressaoFonteBar = 1.5; // fixa a pressão: o teste não depende do padrão da fonte nova
     fonteQuente.pressaoFonteBar = 2.0;
     fonteQuente.atualizarFluidoEntrada({ ...FLUID_PRESETS.agua, temperatura: 80 }, { presetId: 'custom' });
 
@@ -311,6 +318,7 @@ test('trocador de calor com válvulas a jusante mantém independência hidráuli
         const engine = createEngine();
 
         const fonte1 = new FonteLogica('F-01', 'Fonte-1', 0, 0);
+        fonte1.pressaoFonteBar = 1.5; // fixa a pressão: o teste não depende do padrão da fonte nova
         fonte1.pressaoFonteBar = 2.0;
         // Teto folgado: com o padrão (8,89 L/s) a vazão ficaria no teto mesmo com a válvula a 50%, e a
         // comparação aberta x 50% mediria só ruído numérico.
@@ -327,6 +335,7 @@ test('trocador de calor com válvulas a jusante mantém independência hidráuli
         dreno1.pressaoSaidaBar = 0;
 
         const fonte2 = new FonteLogica('F-02', 'Fonte-2', 0, 100);
+        fonte2.pressaoFonteBar = 1.5; // fixa a pressão: o teste não depende do padrão da fonte nova
         fonte2.pressaoFonteBar = 2.0;
 
         const valvula2 = new ValvulaLogica('V-02', 'Valvula-2', 150, 100);
@@ -390,6 +399,7 @@ test('análise de rede hidráulica separa correntes do trocador em ilhas indepen
     const tc = new TrocadorCalorLogico('TC', 'TC-01', 150, 0);
 
     const f2 = new FonteLogica('F2', 'F-02', 0, 100);
+    f2.pressaoFonteBar = 1.5; // fixa a pressão: o teste não depende do padrão da fonte nova
     f2.pressaoFonteBar = 2.0;
 
     const d2 = new DrenoLogico('D2', 'D-02', 200, 100);
@@ -474,6 +484,7 @@ test('trocador opera em modo utilidade quando apenas a corrente 2 está conectad
     const engine = createEngine();
 
     const fonte = new FonteLogica('F-SERV', 'Fonte-Serv', 0, 0);
+    fonte.pressaoFonteBar = 1.5; // fixa a pressão: o teste não depende do padrão da fonte nova
     fonte.pressaoFonteBar = 2.0;
     fonte.atualizarFluidoEntrada({ ...FLUID_PRESETS.agua, temperatura: 20 }, { presetId: 'custom' });
 
@@ -1205,6 +1216,7 @@ test('controle de nivel PID estabiliza o tanque no set point sem ciclo limite', 
     // gravidade com 1,37 m de coluna: lá o tanque transborda e o PID satura, como numa planta real.)
     const engine = createEngine();
     const fonte = new FonteLogica('F-PID', 'Entrada-PID', 0, 0);
+    fonte.pressaoFonteBar = 1.5; // fixa a pressão: o teste não depende do padrão da fonte nova
     const tanque = new TanqueLogico('T-PID', 'T-PID', 120, 0);
     tanque.tipoTanque = 'atmosferico';
     const valvula = new ValvulaLogica('V-PID', 'V-PID', 240, 0);
@@ -1760,6 +1772,7 @@ test('Limpar Área avisa a UI: botão de rodar e indicador de R.P. voltam ao est
     const { ENGINE_EVENTS } = await import('../js/application/events/EventTypes.js');
     const engine = createEngine();
     const fonte = new FonteLogica('F-01', 'Fonte 01', 0, 0);
+    fonte.pressaoFonteBar = 1.5; // fixa a pressão: o teste não depende do padrão da fonte nova
     const dreno = new DrenoLogico('D-01', 'Dreno 01', 200, 0);
     engine.add(fonte);
     engine.add(dreno);
@@ -1831,6 +1844,7 @@ test('painel da fonte: preset não trava ρ/μ/Pv e o domínio não recebe o tex
 
         // 1) Preset e depois só a temperatura: ρ/μ/Pv seguem a correlação, como no domínio puro.
         const fonte = new FonteLogica('F-01', 'Fonte 01', 0, 0);
+        fonte.pressaoFonteBar = 1.5; // fixa a pressão: o teste não depende do padrão da fonte nova
         engine.add(fonte);
         montarPainel(fonte);
         editar('sel-source-fluid-preset', 'oleo_leve');
@@ -1867,6 +1881,7 @@ test('painel da fonte: preset não trava ρ/μ/Pv e o domínio não recebe o tex
         // 3) Em kelvin, o preset e a edição de outro campo não arredondam T nem Patm.
         setUnitPreference('temperature', 'k');
         const fonteK = new FonteLogica('F-02', 'Fonte 02', 0, 0);
+        fonteK.pressaoFonteBar = 1.5; // fixa a pressão: o teste não depende do padrão da fonte nova
         engine.add(fonteK);
         montarPainel(fonteK);
         editar('sel-source-fluid-preset', 'agua');
@@ -1951,6 +1966,7 @@ test('fonte e dreno aceitam pressão manométrica negativa (vácuo) até o zero 
         approx(dreno.pressaoSaidaBar, -0.62, 1e-12, 'dreno sob vácuo (como no template do DWSIM)');
 
         const fonte = new FonteLogica('F-01', 'Fonte 01', 0, 0);
+        fonte.pressaoFonteBar = 1.5; // fixa a pressão: o teste não depende do padrão da fonte nova
         engine.add(fonte);
         montar(SOURCE_PROPERTIES_PRESENTER, fonte);
         const campoFonte = elementos.get('input-pressao-fonte');
@@ -1996,7 +2012,7 @@ test('unidades de pressão: sufixo "g" = manométrica, sem sufixo = absoluta (pa
     const du = await import('../js/presentation/units/DisplayUnits.js');
     const anterior = du.getUnitPreferences().pressure;
     try {
-        assert.equal(anterior, 'kpaabs', 'padrão = kPa absoluta (1,5 bar manométrico na planta = 251,325 kPa)');
+        assert.equal(anterior, 'barabs', 'padrão = bar absoluta (1,5 bar manométrico na planta = 2,51325 bar)');
         const casos = [
             ['kpa', 'kPag', 'kPa', 'kPa', 0, 0],
             ['kpaabs', 'kPa', 'kPa', 'kPa', 0, 101.325],
@@ -2089,6 +2105,7 @@ test('painel do tanque: tipo, pré-carga e PSV ficam na aba Avançado; PSV e al�
 test('planta padrão fonte→tanque aberto→dreno com cano de 0 m fecha o balanço sem transbordar', () => {
     const engine = createEngine();
     const fonte = new FonteLogica('F-p', 'F-p', 0, 0);
+    fonte.pressaoFonteBar = 1.5; // fixa a pressão: o teste não depende do padrão da fonte nova
     const tanque = new TanqueLogico('T-p', 'T-p', 160, 0);
     const dreno = new DrenoLogico('D-p', 'D-p', 320, 0);
     fonte.conectarSaida(tanque);
@@ -2119,6 +2136,7 @@ test('planta padrão fonte→tanque aberto→dreno com cano de 0 m fecha o balan
 test('comprimentoM é salvo no arquivo e arquivo antigo (1 m + extraLengthM) abre com o mesmo comprimento', () => {
     const engine = createEngine();
     const fonte = new FonteLogica('F-s', 'F-s', 0, 0);
+    fonte.pressaoFonteBar = 1.5; // fixa a pressão: o teste não depende do padrão da fonte nova
     const dreno = new DrenoLogico('D-s', 'D-s', 160, 0);
     fonte.conectarSaida(dreno);
     engine.add(fonte);
@@ -2141,6 +2159,7 @@ test('comprimentoM é salvo no arquivo e arquivo antigo (1 m + extraLengthM) abr
 test('regime com tanque transbordando é reportado à parte do regime permanente', () => {
     const engine = createEngine();
     const fonte = new FonteLogica('F-o', 'F-o', 0, 0);
+    fonte.pressaoFonteBar = 1.5; // fixa a pressão: o teste não depende do padrão da fonte nova
     const tanque = new TanqueLogico('T-o', 'T-o', 160, 0);
     const valvula = new ValvulaLogica('V-o', 'V-o', 320, 0);
     const dreno = new DrenoLogico('D-o', 'D-o', 480, 0);
@@ -2171,6 +2190,7 @@ test('regime com tanque transbordando é reportado à parte do regime permanente
 test('ajuste automático da fonte reduz a vazão máxima e some o transbordo com saída saturada no set point', () => {
     const engine = createEngine();
     const fonte = new FonteLogica('F-a', 'F-a', 0, 0);
+    fonte.pressaoFonteBar = 1.5; // fixa a pressão: o teste não depende do padrão da fonte nova
     const tanque = new TanqueLogico('T-a', 'T-a', 160, 0);
     const valvula = new ValvulaLogica('V-a', 'V-a', 320, 0);
     const dreno = new DrenoLogico('D-a', 'D-a', 480, 0);
@@ -2216,8 +2236,11 @@ test('ajuste automático da fonte reduz a vazão máxima e some o transbordo com
 test('ajuste automático da fonte com duas fontes só reduz a que entrega vazão e mantém a proporção', () => {
     const engine = createEngine();
     const ativa = new FonteLogica('F-ativa', 'F-ativa', 0, 0);
+    ativa.pressaoFonteBar = 1.5; // fixa a pressão: o teste não depende do padrão da fonte nova
     const parada = new FonteLogica('F-parada', 'F-parada', 0, 80);
+    parada.pressaoFonteBar = 1.5; // fixa a pressão: o teste não depende do padrão da fonte nova
     const outra = new FonteLogica('F-outra', 'F-outra', 0, 160);
+    outra.pressaoFonteBar = 1.5; // fixa a pressão: o teste não depende do padrão da fonte nova
     const tanque = new TanqueLogico('T-2f', 'T-2f', 160, 0);
     const valvula = new ValvulaLogica('V-2f', 'V-2f', 320, 0);
     [ativa, parada, outra].forEach((f) => f.conectarSaida(tanque));
@@ -2252,6 +2275,7 @@ test('ajuste automático da fonte com duas fontes só reduz a que entrega vazão
 test('bomba com a sucção no piso da pressão de vapor não alterna a condição a cada passo', () => {
     const engine = createEngine();
     const fonte = new FonteLogica('F-v', 'F-v', 0, 0);
+    fonte.pressaoFonteBar = 1.5; // fixa a pressão: o teste não depende do padrão da fonte nova
     const bomba = new BombaLogica('P-v', 'P-v', 80, 0);
     const dreno = new DrenoLogico('D-v', 'D-v', 160, 0);
     // Teto de 100 m³/h bem abaixo do que a bomba (45 L/s) puxa: a sucção cai ao piso da pressão de vapor.
@@ -2303,6 +2327,7 @@ test('modelo físico: toggles de NPSHa e atuador vão ao arquivo e ao snapshot d
     );
 
     const fonte = new FonteLogica('F-mf', 'F-mf', 0, 0);
+    fonte.pressaoFonteBar = 1.5; // fixa a pressão: o teste não depende do padrão da fonte nova
     const dreno = new DrenoLogico('D-mf', 'D-mf', 160, 0);
     fonte.conectarSaida(dreno);
     engine.add(fonte);

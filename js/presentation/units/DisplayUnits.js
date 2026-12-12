@@ -20,12 +20,12 @@ function pressureUnit(label, plainSymbol, factor, step, digits, absolute) {
 }
 
 const UNIT_CONFIG = {
-    // Pressão: sem sufixo = absoluta (padrão; Patm somada na exibição, como o DWSIM guarda; 1,5 bar
-    // manométrico na planta aparece como 251,3 kPa). Sufixo "g" = manométrica (kPag, barg, psig).
+    // Pressão: sem sufixo = absoluta (padrão em bar; Patm somada na exibição, como o DWSIM guarda; 1,5 bar
+    // manométrico na planta aparece como 2,51 bar). Sufixo "g" = manométrica (kPag, barg, psig).
     // O estado interno do solver continua manométrico em bar.
     pressure: {
         label: 'Pressão',
-        default: 'kpaabs',
+        default: 'barabs',
         units: {
             kpa: pressureUnit('kPag', 'kPa', 100, 1, 1, false),
             kpaabs: pressureUnit('kPa', 'kPa', 100, 1, 1, true),

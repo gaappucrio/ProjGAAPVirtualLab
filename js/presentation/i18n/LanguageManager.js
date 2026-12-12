@@ -6,7 +6,7 @@ const TOOLTIP_TEXTS = {
     pt: {
         unidades: {
             painel: 'Configura as unidades exibidas e editadas no painel.',
-            resumoSi: 'Padrão: kPa (absoluta), m³/h, m, m³ e °C.',
+            resumoSi: 'Padrão: bar (absoluta), m³/h, m, m³ e °C.',
             categorias: {
                 pressure: {
                     label: 'Pressão',
@@ -83,7 +83,7 @@ const TOOLTIP_TEXTS = {
         },
         componentes: {
             sourcePressure: 'Pressão disponível na fronteira de entrada da planta (absoluta, salvo nas unidades com sufixo g, que são manométricas). Abaixo da atmosfera é vácuo, até o zero absoluto.',
-            sourceFlow: 'Limite máximo de vazão que a fonte consegue entregar, na grandeza escolhida em "Especificar vazão por".',
+            sourceFlow: 'Limite máximo de vazão que a fonte consegue entregar, na grandeza escolhida em "Especificar vazão por". 0 = fonte fechada (não entrega vazão).',
             sourceFlowMode: 'Grandeza em que a vazão máxima é especificada. Mássica ou molar: o valor digitado fica fixo e a vazão volumétrica é recalculada com a densidade (e a massa molar) do fluido de entrada. Molar exige massa molar no fluido.',
             sourceFlowEquivalent: 'Vazão máxima atual convertida para esta grandeza com as propriedades do fluido de entrada.',
             sourceCurrentFlow: 'Vazão atualmente entregue pela fonte.',
@@ -195,7 +195,7 @@ const TOOLTIP_TEXTS = {
     en: {
         unidades: {
             painel: 'Configures the units displayed and edited in the panel.',
-            resumoSi: 'Default: kPa (absolute), m³/h, m, m³, and °C.',
+            resumoSi: 'Default: bar (absolute), m³/h, m, m³, and °C.',
             categorias: {
                 pressure: {
                     label: 'Pressure',
@@ -272,7 +272,7 @@ const TOOLTIP_TEXTS = {
         },
         componentes: {
             sourcePressure: 'Pressure available at the plant inlet boundary (absolute, except in the g-suffixed units, which are gauge). Below atmospheric is vacuum, down to absolute zero.',
-            sourceFlow: 'Maximum flow limit the source can deliver, in the quantity chosen in "Specify flow as".',
+            sourceFlow: 'Maximum flow limit the source can deliver, in the quantity chosen in "Specify flow as". 0 = closed source (delivers no flow).',
             sourceFlowMode: 'Quantity used to specify the maximum flow. Mass or molar: the typed value stays fixed and the volumetric flow is recalculated with the inlet fluid density (and molar mass). Molar requires a fluid molar mass.',
             sourceFlowEquivalent: 'Current maximum flow converted to this quantity with the inlet fluid properties.',
             sourceCurrentFlow: 'Flow currently delivered by the source.',

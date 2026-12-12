@@ -76,7 +76,7 @@ function createEngine() {
     return engine;
 }
 
-test('padroes iniciais usam fonte de 150 kPa e cano ideal de 0 m até o usuário digitar o comprimento', () => {
+test('padroes iniciais usam fonte de 1 bar absoluta e cano ideal de 0 m até o usuário digitar o comprimento', () => {
     const engine = new SistemaSimulacao();
     const fonte = new FonteLogica('F-default', 'Entrada-default', 0, 0);
     const dreno = new DrenoLogico('D-default', 'Saida-default', 160, 0);
@@ -94,8 +94,9 @@ test('padroes iniciais usam fonte de 150 kPa e cano ideal de 0 m até o usuário
     assert.equal(DEFAULT_PIPE_LENGTH_M, 0);
     assert.equal(connection.comprimentoM, 0);
     assert.equal(connection.extraLengthM, undefined, 'a variável extra não existe mais');
-    assert.equal(DEFAULT_SOURCE_PRESSURE_BAR, 1.5);
-    assert.equal(fonte.pressaoFonteBar, 1.5);
+    assert.equal(DEFAULT_SOURCE_PRESSURE_BAR, 1.5, 'fallback do importador DWSIM segue 1,5 barg');
+    // Fonte nova: 1 bar absoluta = 1 − Patm (1,01325) em bar manométrico.
+    assert.ok(Math.abs(fonte.pressaoFonteBar - (1 - 1.01325)) < 1e-12, `fonte nova: ${fonte.pressaoFonteBar} barg`);
     assert.equal(geometry.straightLengthM, 0);
     assert.equal(geometry.lengthM, 0);
 
@@ -387,6 +388,7 @@ test('trocador de calor clona fluido de saida sem alterar composicao hidraulica'
 
 test('fonte mantem propriedades de fluido de entrada independentes do fluido operante', () => {
     const fonte = new FonteLogica('F-01', 'inlet-01', 0, 0);
+    fonte.pressaoFonteBar = 1.5; // fixa a pressão: o teste não depende do padrão da fonte nova
 
     approx(fonte.vazaoMaxima, DEFAULT_SOURCE_MAX_FLOW_LPS, 1e-12, 'vazao maxima padrao da fonte');
     approx(fonte.vazaoMaxima * 3.6, 32, 1e-12, 'vazao maxima padrao da fonte em m3/h');
@@ -552,6 +554,7 @@ test('tanque conserva MASSA com entrada de outra densidade e mistura como um CST
 
 test('fonte preserva preset custom mesmo com propriedades iguais a um preset', () => {
     const fonte = new FonteLogica('F-02', 'inlet-02', 0, 0);
+    fonte.pressaoFonteBar = 1.5; // fixa a pressão: o teste não depende do padrão da fonte nova
 
     fonte.atualizarFluidoEntrada({
         nome: '\u00c1gua',
@@ -1020,6 +1023,7 @@ test('controle de nível atua nas válvulas e mantem bomba operacional em 100%',
     engine.isRunning = true;
 
     const fonte = new FonteLogica('F-SP', 'Entrada-SP', 0, 0);
+    fonte.pressaoFonteBar = 1.5; // fixa a pressão: o teste não depende do padrão da fonte nova
     const bomba = new BombaLogica('B-SP', 'Bomba-SP', 80, 0);
     const tanque = new TanqueLogico('T-SP', 'Tanque-SP', 160, 0);
     const valvula = new ValvulaLogica('V-SP', 'Valvula-SP', 240, 0);
@@ -1188,6 +1192,7 @@ test('bomba parada plota o ponto de operacao em (0, 0) no modo carga', () => {
 test('diagnóstico de saturação dimensiona bomba sem ajustar fonte de entrada', () => {
     const engine = createEngine();
     const fonte = new FonteLogica('F-01', 'Entrada-01', 0, 0);
+    fonte.pressaoFonteBar = 1.5; // fixa a pressão: o teste não depende do padrão da fonte nova
     const bomba = new BombaLogica('B-01', 'Bomba-01', 80, 0);
     const tanque = new TanqueLogico('T-01', 'Tanque-01', 160, 0);
     tanque.tipoTanque = 'atmosferico';
@@ -1270,6 +1275,7 @@ test('diagnóstico de saturação dimensiona bomba sem ajustar fonte de entrada'
 test('diagnóstico de saturação em tanque aberto sem coluna de líquido não zera a vazão de saída', () => {
     const engine = createEngine();
     const fonte = new FonteLogica('F-01', 'Entrada-01', 0, 0);
+    fonte.pressaoFonteBar = 1.5; // fixa a pressão: o teste não depende do padrão da fonte nova
     const tanque = new TanqueLogico('T-01', 'Tanque-01', 160, 0);
     tanque.tipoTanque = 'atmosferico';
     tanque.considerarColunaLiquido = false;
@@ -1298,6 +1304,7 @@ test('diagnóstico de saturação em tanque aberto sem coluna de líquido não z
 test('diagnóstico de saturação ajusta a vazão máxima da fonte quando não há bomba', () => {
     const engine = createEngine();
     const fonte = new FonteLogica('F-01', 'Entrada-01', 0, 0);
+    fonte.pressaoFonteBar = 1.5; // fixa a pressão: o teste não depende do padrão da fonte nova
     const tanque = new TanqueLogico('T-01', 'Tanque-01', 160, 0);
     tanque.tipoTanque = 'atmosferico';
     const valvula = new ValvulaLogica('V-01', 'Valvula-01', 240, 0);
@@ -1365,6 +1372,7 @@ test('controle de nivel fecha entrada e saida dentro da banda do set point', () 
     engine.usarAtuadorBancadaReal = true;
 
     const fonte = new FonteLogica('F-DB', 'Entrada-DB', 0, 0);
+    fonte.pressaoFonteBar = 1.5; // fixa a pressão: o teste não depende do padrão da fonte nova
     const valvulaEntrada = new ValvulaLogica('VE-DB', 'Valvula-Entrada-DB', 80, 0);
     const tanque = new TanqueLogico('T-DB', 'Tanque-DB', 160, 0);
     const valvulaSaida = new ValvulaLogica('VS-DB', 'Valvula-Saida-DB', 240, 0);
@@ -1432,6 +1440,7 @@ test('controle de nivel fecha entrada e saida dentro da banda do set point', () 
 test('exportacao de dados inclui temperatura do fluido nas conexoes', () => {
     const engine = createEngine();
     const fonte = new FonteLogica('F-EXP', 'Fonte-01', 0, 0);
+    fonte.pressaoFonteBar = 1.5; // fixa a pressão: o teste não depende do padrão da fonte nova
     const dreno = new DrenoLogico('D-EXP', 'Dreno-01', 100, 0);
     fonte.atualizarFluidoEntrada({
         ...FLUID_PRESETS.agua,

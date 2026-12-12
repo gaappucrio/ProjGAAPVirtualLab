@@ -28,7 +28,10 @@ const PADROES_HIDRAULICOS = Object.freeze({
     pressaoAtmosfericaPadraoBar: 1.01325,
     vazaoMaximaRedeLps: 500,
     vazaoPadraoFonteLps: 32 / 3.6,
-    pressaoPadraoFonteBar: 1.5
+    // Fallback do importador DWSIM quando a corrente não traz pressão (manométrica).
+    pressaoPadraoFonteBar: 1.5,
+    // Pressão inicial de uma fonte nova, absoluta (a manométrica sai da Patm do fluido de entrada).
+    pressaoAbsolutaInicialFonteBar: 1
 });
 
 export const BAR_TO_PA = CONSTANTES_CONVERSAO.barParaPa;
@@ -51,6 +54,7 @@ export const DEFAULT_ATMOSPHERIC_PRESSURE_BAR = PADROES_HIDRAULICOS.pressaoAtmos
 export const MAX_NETWORK_FLOW_LPS = PADROES_HIDRAULICOS.vazaoMaximaRedeLps;
 export const DEFAULT_SOURCE_MAX_FLOW_LPS = PADROES_HIDRAULICOS.vazaoPadraoFonteLps;
 export const DEFAULT_SOURCE_PRESSURE_BAR = PADROES_HIDRAULICOS.pressaoPadraoFonteBar;
+export const INITIAL_SOURCE_ABSOLUTE_PRESSURE_BAR = PADROES_HIDRAULICOS.pressaoAbsolutaInicialFonteBar;
 
 export function lpsToM3s(value) {
     return value * CONSTANTES_CONVERSAO.lpsParaM3s;

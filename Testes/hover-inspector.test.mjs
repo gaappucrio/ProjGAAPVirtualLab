@@ -14,6 +14,7 @@ function createPlant() {
     engine.usarAlturaRelativa = false;
 
     const fonte = new FonteLogica('F-01', 'inlet-01', 0, 0);
+    fonte.pressaoFonteBar = 1.5; // fixa a pressão: o teste não depende do padrão da fonte nova
     const dreno = new DrenoLogico('D-01', 'outlet-01', 160, 0);
     fonte.pressaoFonteBar = 2;
     fonte.vazaoMaxima = 40;
