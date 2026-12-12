@@ -99,6 +99,10 @@ test('unidades de pressão: manométricas com sufixo "g", absolutas e diferença
     assert.equal(rotulos.kpaabs, 'kPa');
     assert.equal(rotulos.barabs, 'bar');
     assert.equal(rotulos.psiabs, 'psi');
+    assert.equal(rotulos.atm, 'atmg');
+    assert.equal(rotulos.atmabs, 'atm');
+    assert.equal(rotulos.kgfcm2, 'kgf/cm²g');
+    assert.equal(rotulos.kgfcm2abs, 'kgf/cm²');
 
     withUnits({ pressure: 'bar' }, () => {
         assert.equal(getUnitSymbol('pressure'), 'barg');

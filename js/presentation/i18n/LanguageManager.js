@@ -10,7 +10,7 @@ const TOOLTIP_TEXTS = {
             categorias: {
                 pressure: {
                     label: 'Pressão',
-                    hint: 'Unidade usada para exibir e editar pressão. Sem sufixo = absoluta (padrão; soma a pressão atmosférica); sufixo g = manométrica (kPag, barg, psig).'
+                    hint: 'Unidade usada para exibir e editar pressão. Sem sufixo = absoluta (padrão; soma a pressão atmosférica); sufixo g = manométrica (kPag, barg, psig, atmg, kgf/cm²g).'
                 },
                 flow: {
                     label: 'Vazão',
@@ -188,7 +188,7 @@ const TOOLTIP_TEXTS = {
             categorias: {
                 pressure: {
                     label: 'Pressure',
-                    hint: 'Unit used to display and edit pressure. No suffix = absolute (default; adds atmospheric pressure); g suffix = gauge (kPag, barg, psig).'
+                    hint: 'Unit used to display and edit pressure. No suffix = absolute (default; adds atmospheric pressure); g suffix = gauge (kPag, barg, psig, atmg, kgf/cm²g).'
                 },
                 flow: {
                     label: 'Flow',

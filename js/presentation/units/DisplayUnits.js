@@ -5,7 +5,7 @@ const DEFAULT_P_ATM_DISPLAY_BAR = 1.01325;
 let displayAtmosphericBar = DEFAULT_P_ATM_DISPLAY_BAR;
 
 // factor: unidade por bar. plainSymbol: símbolo sem referência (usado em ΔP e em pressões já absolutas na base).
-// As unidades manométricas levam o sufixo "g" (kPag) e as absolutas não levam sufixo (kPa); ΔP usa plainSymbol.
+// As unidades manométricas levam o sufixo "g" (kPag, atmg, kgf/cm²g) e as absolutas não levam sufixo (kPa); ΔP usa plainSymbol.
 function pressureUnit(label, plainSymbol, factor, step, digits, absolute) {
     return {
         label,
@@ -33,6 +33,11 @@ const UNIT_CONFIG = {
             barabs: pressureUnit('bar', 'bar', 1, 0.05, 2, true),
             psi: pressureUnit('psig', 'psi', 14.5037738, 0.5, 1, false),
             psiabs: pressureUnit('psi', 'psi', 14.5037738, 0.5, 1, true),
+            // 1 atm = 1,01325 bar (padrão); 1 kgf/cm² = 0,980665 bar (gn = 9,80665 m/s², exato por definição).
+            atm: pressureUnit('atmg', 'atm', 1 / 1.01325, 0.05, 3, false),
+            atmabs: pressureUnit('atm', 'atm', 1 / 1.01325, 0.05, 3, true),
+            kgfcm2: pressureUnit('kgf/cm²g', 'kgf/cm²', 1 / 0.980665, 0.05, 2, false),
+            kgfcm2abs: pressureUnit('kgf/cm²', 'kgf/cm²', 1 / 0.980665, 0.05, 2, true),
             mca: pressureUnit('mca', 'mca', 1 / 0.0980665, 0.1, 2, false)
         }
     },
@@ -54,7 +59,9 @@ const UNIT_CONFIG = {
             m: { label: 'm', symbol: 'm', fromBase: (v) => v, toBase: (v) => v, step: 0.05, digits: 2 },
             cm: { label: 'cm', symbol: 'cm', fromBase: (v) => v * 100, toBase: (v) => v / 100, step: 1, digits: 1 },
             mm: { label: 'mm', symbol: 'mm', fromBase: (v) => v * 1000, toBase: (v) => v / 1000, step: 1, digits: 0 },
-            ft: { label: 'ft', symbol: 'ft', fromBase: (v) => v * 3.2808399, toBase: (v) => v / 3.2808399, step: 0.1, digits: 2 }
+            ft: { label: 'ft', symbol: 'ft', fromBase: (v) => v * 3.2808399, toBase: (v) => v / 3.2808399, step: 0.1, digits: 2 },
+            // 1 in = 0,0254 m (exato). Vale para todos os comprimentos (diâmetro, cano, cota, NPSH).
+            in: { label: 'in', symbol: 'in', fromBase: (v) => v / 0.0254, toBase: (v) => v * 0.0254, step: 0.5, digits: 2 }
         }
     },
     volume: {
@@ -62,6 +69,8 @@ const UNIT_CONFIG = {
         default: 'm3',
         units: {
             l: { label: 'L', symbol: 'L', fromBase: (v) => v, toBase: (v) => v, step: 1, digits: 1 },
+            // Volume de tanque em cm³ dá números grandes (1 m³ = 1.000.000 cm³): a exibição para em 4 algarismos significativos.
+            cm3: { label: 'cm³', symbol: 'cm³', fromBase: (v) => v * 1000, toBase: (v) => v / 1000, step: 100, digits: 0, maxSignificantDigits: 4 },
             m3: { label: 'm³', symbol: 'm³', fromBase: (v) => v / 1000, toBase: (v) => v * 1000, step: 0.01, digits: 4 },
             gal: { label: 'gal', symbol: 'gal', fromBase: (v) => v * 0.264172052, toBase: (v) => v / 0.264172052, step: 0.5, digits: 1 }
         }
@@ -185,7 +194,20 @@ export function formatUnitValue(category, baseValue, digits = null) {
     if (!unit) return String(baseValue);
     // As casas da unidade são um piso: m³/s ou m³ pedem mais casas que o padrão de 2 dos chamadores.
     const resolvedDigits = Math.max(digits ?? 0, unit.digits ?? 2);
-    return unit.fromBase(baseValue).toFixed(resolvedDigits);
+    const displayValue = unit.fromBase(baseValue);
+    return unit.maxSignificantDigits
+        ? limitSignificantDigits(displayValue, unit.maxSignificantDigits, resolvedDigits)
+        : displayValue.toFixed(resolvedDigits);
+}
+
+// Valor grande: corta as casas decimais e arredonda a parte inteira para `significant` algarismos
+// (1.234.567 cm³ -> "1235000"). Valor pequeno: mantém as casas pedidas.
+function limitSignificantDigits(value, significant, maxDecimals) {
+    const magnitude = Math.abs(value);
+    if (!(magnitude > 0)) return value.toFixed(0);
+    const integerDigits = Math.floor(Math.log10(magnitude)) + 1;
+    if (integerDigits >= significant) return Number(value.toPrecision(significant)).toFixed(0);
+    return value.toFixed(Math.min(maxDecimals, significant - integerDigits));
 }
 
 export function setUnitPreference(category, unitId) {

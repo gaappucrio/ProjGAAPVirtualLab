@@ -4,7 +4,7 @@ export function renderUnitsPanel({ getUnitOptions, getUnitPreferences, tooltips 
         {
             id: 'pressure',
             label: tooltips?.unidades?.categorias?.pressure?.label || 'Pressão',
-            hint: tooltips?.unidades?.categorias?.pressure?.hint || 'Unidade usada para exibir e editar pressão. Sem sufixo = absoluta (padrão; soma a pressão atmosférica); sufixo g = manométrica (kPag, barg, psig).'
+            hint: tooltips?.unidades?.categorias?.pressure?.hint || 'Unidade usada para exibir e editar pressão. Sem sufixo = absoluta (padrão; soma a pressão atmosférica); sufixo g = manométrica (kPag, barg, psig, atmg, kgf/cm²g).'
         },
         {
             id: 'flow',

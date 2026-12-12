@@ -1965,6 +1965,33 @@ test('fonte e dreno aceitam pressão manométrica negativa (vácuo) até o zero 
     }
 });
 
+test('unidades: polegada em comprimento e cm³ em volume (cm³ grande limitado a 4 algarismos significativos)', async () => {
+    const du = await import('../js/presentation/units/DisplayUnits.js');
+    const anteriores = du.getUnitPreferences();
+    try {
+        du.setUnitPreference('length', 'in');
+        assert.equal(du.getUnitSymbol('length'), 'in');
+        assert.ok(Math.abs(du.toDisplayValue('length', 0.0254) - 1) < 1e-12, '0,0254 m = 1 in');
+        assert.ok(Math.abs(du.toDisplayValue('length', 0.08) - 3.1496063) < 1e-6, 'diâmetro padrão 80 mm = 3,15 in');
+        assert.ok(Math.abs(du.toBaseValue('length', du.toDisplayValue('length', 1.234)) - 1.234) < 1e-12);
+
+        du.setUnitPreference('volume', 'cm3');
+        assert.equal(du.getUnitSymbol('volume'), 'cm³');
+        assert.ok(Math.abs(du.toDisplayValue('volume', 1) - 1000) < 1e-12, '1 L = 1000 cm³');
+        assert.ok(Math.abs(du.toBaseValue('volume', 2500) - 2.5) < 1e-12);
+        assert.equal(du.formatUnitValue('volume', 1234.5678, 2), '1235000', 'grande: 4 significativos, sem casas');
+        assert.equal(du.formatUnitValue('volume', 1000, 2), '1000000');
+        assert.equal(du.formatUnitValue('volume', 0.0123456, 2), '12.35', 'pequeno: mantém as casas pedidas até 4 significativos');
+        assert.equal(du.formatUnitValue('volume', 0, 2), '0');
+        // as outras unidades não são afetadas pelo limite
+        du.setUnitPreference('volume', 'l');
+        assert.equal(du.formatUnitValue('volume', 1234.5678, 2), '1234.57');
+    } finally {
+        du.setUnitPreference('length', anteriores.length);
+        du.setUnitPreference('volume', anteriores.volume);
+    }
+});
+
 test('unidades de pressão: sufixo "g" = manométrica, sem sufixo = absoluta (padrão); ΔP e pressões absolutas na base não levam Patm', async () => {
     const du = await import('../js/presentation/units/DisplayUnits.js');
     const anterior = du.getUnitPreferences().pressure;
@@ -1976,7 +2003,11 @@ test('unidades de pressão: sufixo "g" = manométrica, sem sufixo = absoluta (pa
             ['bar', 'barg', 'bar', 'bar', 2, 2],
             ['barabs', 'bar', 'bar', 'bar', 2, 3.01325],
             ['psi', 'psig', 'psi', 'psi', 1, 14.5037738],
-            ['psiabs', 'psi', 'psi', 'psi', 0, 14.6959488]
+            ['psiabs', 'psi', 'psi', 'psi', 0, 14.6959488],
+            ['atm', 'atmg', 'atm', 'atm', 1.01325, 1],
+            ['atmabs', 'atm', 'atm', 'atm', 0, 1],
+            ['kgfcm2', 'kgf/cm²g', 'kgf/cm²', 'kgf/cm²', 0.980665, 1],
+            ['kgfcm2abs', 'kgf/cm²', 'kgf/cm²', 'kgf/cm²', 0, 1.0332275]
         ];
         for (const [id, simbolo, simboloPlano, simboloAbsBase, baseBar, esperado] of casos) {
             du.setUnitPreference('pressure', id);
