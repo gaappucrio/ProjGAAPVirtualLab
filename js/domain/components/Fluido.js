@@ -2,7 +2,8 @@ import {
     DEFAULT_ATMOSPHERIC_PRESSURE_BAR,
     DEFAULT_FLUID_SPECIFIC_HEAT_JKGK,
     DEFAULT_FLUID_VAPOR_PRESSURE_BAR,
-    DEFAULT_FLUID_VISCOSITY_PA_S
+    DEFAULT_FLUID_VISCOSITY_PA_S,
+    WATER_MOLAR_MASS_G_MOL
 } from '../units/HydraulicUnits.js';
 
 const DEFAULT_FLUID_NAME = '\u00c1gua'; // Nome deafault do fluido com código Unicode para o caractere "Á" para evitar problemas de codificação em diferentes ambientes.
@@ -14,6 +15,18 @@ function positiveNumber(value, fallback, minimum = Number.EPSILON) {
     const numericValue = Number(value);
     if (!Number.isFinite(numericValue)) return fallback;
     return Math.max(minimum, numericValue);
+}
+
+// Massa molar em g/mol (= kg/kmol); null quando o fluido não tem uma definida (óleo mineral, mistura com
+// componente desconhecido). Não depende da temperatura.
+function molarMassOrNull(value) {
+    if (value === null || value === undefined || value === '') return null;
+    const numericValue = Number(value);
+    return Number.isFinite(numericValue) && numericValue > 0 ? numericValue : null;
+}
+
+export function getFluidMolarMassGMol(fluido) {
+    return molarMassOrNull(fluido?.massaMolarGMol);
 }
 
 function isMixture(fluido) {
@@ -528,6 +541,7 @@ class Fluido {
         this.temperatura = temperatura;
         this.viscosidadeDinamicaPaS = viscosidadeDinamicaPaS;
         this.calorEspecificoJkgK = DEFAULT_FLUID_SPECIFIC_HEAT_JKGK;
+        this.massaMolarGMol = null;
         this.pressaoVaporBar = DEFAULT_FLUID_VAPOR_PRESSURE_BAR;
         this.pressaoAtmosfericaBar = DEFAULT_ATMOSPHERIC_PRESSURE_BAR;
         this.corVisual = DEFAULT_FLUID_VISUAL_COLOR;
@@ -653,6 +667,12 @@ export function updateFluidoProperties(fluido, dados = {}) {
         fluido.pressaoVaporBar = calculateVaporPressureAtTemp(fluido, targetTemp);
     }
 
+    if (dados.massaMolarGMol !== undefined) {
+        fluido.massaMolarGMol = molarMassOrNull(dados.massaMolarGMol);
+    } else if (fluido.massaMolarGMol === undefined) {
+        fluido.massaMolarGMol = null;
+    }
+
     fluido.pressaoAtmosfericaBar = positiveNumber(
         dados.pressaoAtmosfericaBar,
         fluido.pressaoAtmosfericaBar ?? DEFAULT_ATMOSPHERIC_PRESSURE_BAR,
@@ -669,6 +689,11 @@ export function createFluidoFromProperties(dados = {}) {
         positiveNumber(dados.viscosidadeDinamicaPaS, DEFAULT_FLUID_VISCOSITY_PA_S, 0.00001),
         Number.isFinite(Number(dados.temperatura)) ? Number(dados.temperatura) : DEFAULT_FLUID_TEMPERATURE
     );
+    // Sem massa molar informada, só a água padrão recebe a dela; um fluido importado ou personalizado
+    // fica sem (null) em vez de herdar 18 g/mol por engano.
+    if (dados.massaMolarGMol === undefined && fluido.nome === DEFAULT_FLUID_NAME) {
+        fluido.massaMolarGMol = WATER_MOLAR_MASS_G_MOL;
+    }
 
     return updateFluidoProperties(fluido, dados);
 }
@@ -684,6 +709,7 @@ export function cloneFluido(fluido, overrides = {}) {
         composicao: fluido?.composicao,
         corVisual: fluido?.corVisual,
         corVisualComposicao: fluido?.corVisualComposicao,
+        massaMolarGMol: fluido?.massaMolarGMol,
         refTemperatura: fluido?.refTemperatura ?? fluido?.temperatura ?? DEFAULT_FLUID_TEMPERATURE,
         refDensidade: fluido?.refDensidade ?? fluido?.densidade ?? DEFAULT_FLUID_DENSITY,
         refPressaoVaporBar: fluido?.refPressaoVaporBar ?? fluido?.pressaoVaporBar ?? DEFAULT_FLUID_VAPOR_PRESSURE_BAR,
@@ -737,6 +763,9 @@ export function mixFluidos(contributions = [], fallback = null, { nome = 'Mistur
     let refHeatCapacityWeighted = 0;
     const massContributions = [];
     const colorComposition = {};
+    // Massa molar da mistura: M = Σm / Σ(m/M). Basta um componente sem M para a mistura ficar sem.
+    let molarMassKnown = true;
+    let molesWeighted = 0;
 
     validContributions.forEach(({ fluido, weight }) => {
         const fraction = weight / totalWeight;
@@ -777,6 +806,9 @@ export function mixFluidos(contributions = [], fallback = null, { nome = 'Mistur
         enthalpyWeighted += massWeight * calculateSensibleEnthalpyJkg(fluido, fluidTemperature);
         refHeatCapacityWeighted += massWeight * getFluidRefSpecificHeat(fluido);
         massContributions.push({ fluido, massWeight });
+        const fluidMolarMass = getFluidMolarMassGMol(fluido);
+        if (fluidMolarMass === null) molarMassKnown = false;
+        else molesWeighted += massWeight / fluidMolarMass;
         vaporPressure += fraction * fluidVaporPressure;
         refVaporPressure += fraction * fluidRefVaporPressure;
         atmosphericPressure += fraction * positiveNumber(fluido.pressaoAtmosfericaBar, DEFAULT_ATMOSPHERIC_PRESSURE_BAR, 0.5);
@@ -840,6 +872,7 @@ export function mixFluidos(contributions = [], fallback = null, { nome = 'Mistur
         pressaoVaporBar: vaporPressure,
         refPressaoVaporBar: refVaporPressure,
         pressaoAtmosfericaBar: atmosphericPressure,
+        massaMolarGMol: molarMassKnown && molesWeighted > 0 ? heatCapacityMassWeight / molesWeighted : null,
         composicao: normalizedComposition,
         corVisual: dominantVisualColor,
         corVisualComposicao: normalizedColorComposition

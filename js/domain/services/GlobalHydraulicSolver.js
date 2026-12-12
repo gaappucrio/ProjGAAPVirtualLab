@@ -230,6 +230,11 @@ export class GlobalHydraulicSolver {
         const links = [];
         const componentById = new Map(this.context.componentes.map((component) => [component.id, component]));
         const usarAlturaRelativa = this.context.usarAlturaRelativa;
+        // Fonte com vazão máxima mássica/molar: o teto em L/s acompanha a densidade atual do fluido
+        // antes de qualquer leitura de `vazaoMaxima` neste passo.
+        this.context.componentes.forEach((component) => {
+            if (component instanceof FonteLogica) component.sincronizarVazaoMaximaEspecificada();
+        });
 
         const addNode = (id, component, port) => {
             if (!nodes.has(id)) {

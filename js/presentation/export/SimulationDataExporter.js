@@ -74,6 +74,10 @@ export const COMPONENT_COLUMNS = [
     'Vazão de saída atual (L/s)',
     'Pressão de alimentação (bar)',
     'Vazão máxima da fonte (L/s)',
+    'Vazão máxima especificada em',
+    'Vazão máxima da fonte (kg/s)',
+    'Vazão máxima da fonte (mol/s)',
+    'Massa molar do fluido (g/mol)',
     'Vazão entregue pela fonte (L/s)',
     'Preset do fluido',
     'Nome do fluido',
@@ -236,6 +240,10 @@ const EXPORT_LABELS_EN = {
     'Vazão de saída atual': 'Current outlet flow',
     'Pressão de alimentação': 'Feed pressure',
     'Vazão máxima da fonte': 'Maximum source flow',
+    'Vazão máxima especificada em': 'Maximum flow specified as',
+    'Massa molar do fluido': 'Fluid molar mass',
+    Volumétrica: 'Volumetric',
+    Mássica: 'Mass',
     'Vazão entregue pela fonte': 'Flow delivered by source',
     'Preset do fluido': 'Fluid preset',
     'Nome do fluido': 'Fluid name',
@@ -398,6 +406,7 @@ const EXPORT_VALUE_TRANSLATIONS_EN = {
 };
 
 const LOCALIZED_VALUE_COLUMNS = new Set([
+    'Vazão máxima especificada em',
     'Preset do fluido',
     'Altura relativa',
     'Tanque real',
@@ -613,12 +622,23 @@ function describeFluidPreset(component) {
     return 'Personalizado';
 }
 
+const SOURCE_FLOW_MODE_EXPORT_LABELS = Object.freeze({
+    volumetrica: 'Volumétrica',
+    massica: 'Mássica',
+    molar: 'Molar'
+});
+
 function buildComponentRow(component, engine = null) {
     const row = buildBaseComponentRow(component);
 
     if (component instanceof FonteLogica) {
         row['Pressão de alimentação (bar)'] = numberValue(component.pressaoFonteBar, 5);
         row['Vazão máxima da fonte (L/s)'] = numberValue(component.vazaoMaxima, 5);
+        row['Vazão máxima especificada em'] = SOURCE_FLOW_MODE_EXPORT_LABELS[component.getModoVazaoMaxima()] ?? '';
+        // null (sem massa molar) vira célula vazia, não 0.
+        row['Vazão máxima da fonte (kg/s)'] = numberValue(component.getVazaoMaximaNoModo('massica') ?? NaN, 5);
+        row['Vazão máxima da fonte (mol/s)'] = numberValue(component.getVazaoMaximaNoModo('molar') ?? NaN, 5);
+        row['Massa molar do fluido (g/mol)'] = numberValue(component.fluidoEntrada?.massaMolarGMol ?? NaN, 5);
         row['Vazão entregue pela fonte (L/s)'] = numberValue(component.fluxoReal, 5);
         row['Preset do fluido'] = describeFluidPreset(component);
         assignFluidColumns(row, '', component.fluidoEntrada);

@@ -52,6 +52,25 @@ const UNIT_CONFIG = {
             gpm: { label: 'gpm', symbol: 'gpm', fromBase: (v) => v * 15.8503231, toBase: (v) => v / 15.8503231, step: 0.5, digits: 1 }
         }
     },
+    // Vazão máxima da fonte especificada em massa ou em mols. Base: kg/s e mol/s.
+    massFlow: {
+        label: 'Vazão mássica',
+        default: 'kgh',
+        units: {
+            kgs: { label: 'kg/s', symbol: 'kg/s', fromBase: (v) => v, toBase: (v) => v, step: 0.1, digits: 3 },
+            kgh: { label: 'kg/h', symbol: 'kg/h', fromBase: (v) => v * 3600, toBase: (v) => v / 3600, step: 10, digits: 1 },
+            th: { label: 't/h', symbol: 't/h', fromBase: (v) => v * 3.6, toBase: (v) => v / 3.6, step: 0.1, digits: 3 }
+        }
+    },
+    molarFlow: {
+        label: 'Vazão molar',
+        default: 'kmolh',
+        units: {
+            mols: { label: 'mol/s', symbol: 'mol/s', fromBase: (v) => v, toBase: (v) => v, step: 1, digits: 2 },
+            kmols: { label: 'kmol/s', symbol: 'kmol/s', fromBase: (v) => v / 1000, toBase: (v) => v * 1000, step: 0.01, digits: 4 },
+            kmolh: { label: 'kmol/h', symbol: 'kmol/h', fromBase: (v) => v * 3.6, toBase: (v) => v / 3.6, step: 0.1, digits: 3 }
+        }
+    },
     length: {
         label: 'Comprimento',
         default: 'm',

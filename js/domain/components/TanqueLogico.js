@@ -603,7 +603,7 @@ export class TanqueLogico extends ComponenteFisico {
 
         if (resumo.ajustesFonte?.length > 0) {
             resumo.ajustesFonte.forEach((ajuste) => {
-                ajuste.fonte.vazaoMaxima = ajuste.vazaoMaximaRecomendadaLps;
+                ajuste.fonte.definirVazaoMaximaLps(ajuste.vazaoMaximaRecomendadaLps);
                 ajuste.fonte.sincronizarMetricasFisicas?.();
                 ajuste.fonte.notify(ComponentEventPayloads.state({
                     vazaoMaxima: ajuste.fonte.vazaoMaxima

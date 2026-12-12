@@ -11,5 +11,7 @@ export const VALIDATION_LIMITS = Object.freeze({
     // Água a 200 °C já passa de 15 bar de pressão de vapor.
     vaporPressureBar: Object.freeze({ min: 0, max: 20 }),
     sourceFlowLps: Object.freeze({ min: 0, max: 500 }),
+    // Massa molar do fluido (g/mol): de H2 (~2) a óleos pesados (~1000), com folga.
+    molarMassGMol: Object.freeze({ min: 1, max: 2000 }),
     pumpNominalFlowLps: Object.freeze({ min: 0, max: 500 })
 });

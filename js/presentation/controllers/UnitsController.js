@@ -12,6 +12,16 @@ export function renderUnitsPanel({ getUnitOptions, getUnitPreferences, tooltips 
             hint: tooltips?.unidades?.categorias?.flow?.hint || 'Unidade usada para exibir e editar vazão.'
         },
         {
+            id: 'massFlow',
+            label: tooltips?.unidades?.categorias?.massFlow?.label || 'Vazão mássica',
+            hint: tooltips?.unidades?.categorias?.massFlow?.hint || 'Unidade usada para exibir e editar vazão mássica (fonte).'
+        },
+        {
+            id: 'molarFlow',
+            label: tooltips?.unidades?.categorias?.molarFlow?.label || 'Vazão molar',
+            hint: tooltips?.unidades?.categorias?.molarFlow?.hint || 'Unidade usada para exibir e editar vazão molar (fonte).'
+        },
+        {
             id: 'length',
             label: tooltips?.unidades?.categorias?.length?.label || 'Comprimento',
             hint: tooltips?.unidades?.categorias?.length?.hint || 'Unidade usada para exibir e editar comprimentos e cotas.'

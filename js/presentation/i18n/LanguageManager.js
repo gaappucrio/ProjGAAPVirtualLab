@@ -16,6 +16,14 @@ const TOOLTIP_TEXTS = {
                     label: 'Vazão',
                     hint: 'Unidade usada para exibir e editar vazão.'
                 },
+                massFlow: {
+                    label: 'Vazão mássica',
+                    hint: 'Unidade usada para exibir e editar vazão mássica (fonte).'
+                },
+                molarFlow: {
+                    label: 'Vazão molar',
+                    hint: 'Unidade usada para exibir e editar vazão molar (fonte).'
+                },
                 length: {
                     label: 'Comprimento',
                     hint: 'Unidade usada para exibir e editar comprimentos e cotas.'
@@ -45,7 +53,8 @@ const TOOLTIP_TEXTS = {
             calorEspecifico: 'Calor específico usado em balanços térmicos como o trocador de calor.',
             temperatura: 'Temperatura do fluido operante para referência do caso.',
             pressaoVapor: 'Pressão de vapor absoluta usada no cálculo de cavitação.',
-            pressaoAtmosferica: 'Pressão atmosférica absoluta usada como referência externa.'
+            pressaoAtmosferica: 'Pressão atmosférica absoluta usada como referência externa.',
+            massaMolar: 'Massa molar do fluido (g/mol = kg/kmol), usada para converter a vazão molar da fonte. Vazio = não definida (vazão molar indisponível).'
         },
         conexao: {
             titulo: 'Conexão',
@@ -74,7 +83,9 @@ const TOOLTIP_TEXTS = {
         },
         componentes: {
             sourcePressure: 'Pressão disponível na fronteira de entrada da planta (absoluta, salvo nas unidades com sufixo g, que são manométricas). Abaixo da atmosfera é vácuo, até o zero absoluto.',
-            sourceFlow: 'Limite máximo de vazão que a fonte consegue entregar.',
+            sourceFlow: 'Limite máximo de vazão que a fonte consegue entregar, na grandeza escolhida em "Especificar vazão por".',
+            sourceFlowMode: 'Grandeza em que a vazão máxima é especificada. Mássica ou molar: o valor digitado fica fixo e a vazão volumétrica é recalculada com a densidade (e a massa molar) do fluido de entrada. Molar exige massa molar no fluido.',
+            sourceFlowEquivalent: 'Vazão máxima atual convertida para esta grandeza com as propriedades do fluido de entrada.',
             sourceCurrentFlow: 'Vazão atualmente entregue pela fonte.',
             sinkPressure: 'Contrapressão imposta pela fronteira de saída, depois da perda de entrada do dreno (absoluta, salvo nas unidades com sufixo g, que são manométricas). Abaixo da atmosfera é vácuo, até o zero absoluto.',
             sinkCurrentFlow: 'Vazão atualmente absorvida pela saída.',
@@ -202,6 +213,14 @@ const TOOLTIP_TEXTS = {
                     label: 'Volume',
                     hint: 'Unit used to display and edit volumes and capacities.'
                 },
+                massFlow: {
+                    label: 'Mass flow',
+                    hint: 'Unit used to display and edit mass flow (source).'
+                },
+                molarFlow: {
+                    label: 'Molar flow',
+                    hint: 'Unit used to display and edit molar flow (source).'
+                },
                 temperature: {
                     label: 'Temperature',
                     hint: 'Unit used to display and edit temperature.'
@@ -223,7 +242,8 @@ const TOOLTIP_TEXTS = {
             calorEspecifico: 'Specific heat used in thermal balances such as the heat exchanger.',
             temperatura: 'Operating fluid temperature for case reference.',
             pressaoVapor: 'Absolute vapor pressure used in the cavitation calculation.',
-            pressaoAtmosferica: 'Absolute atmospheric pressure used as the external reference.'
+            pressaoAtmosferica: 'Absolute atmospheric pressure used as the external reference.',
+            massaMolar: 'Fluid molar mass (g/mol = kg/kmol), used to convert the source molar flow. Empty = undefined (molar flow unavailable).'
         },
         conexao: {
             titulo: 'Connection',
@@ -252,7 +272,9 @@ const TOOLTIP_TEXTS = {
         },
         componentes: {
             sourcePressure: 'Pressure available at the plant inlet boundary (absolute, except in the g-suffixed units, which are gauge). Below atmospheric is vacuum, down to absolute zero.',
-            sourceFlow: 'Maximum flow limit the source can deliver.',
+            sourceFlow: 'Maximum flow limit the source can deliver, in the quantity chosen in "Specify flow as".',
+            sourceFlowMode: 'Quantity used to specify the maximum flow. Mass or molar: the typed value stays fixed and the volumetric flow is recalculated with the inlet fluid density (and molar mass). Molar requires a fluid molar mass.',
+            sourceFlowEquivalent: 'Current maximum flow converted to this quantity with the inlet fluid properties.',
             sourceCurrentFlow: 'Flow currently delivered by the source.',
             sinkPressure: 'Backpressure imposed by the outlet boundary, after the sink inlet loss (absolute, except in the g-suffixed units, which are gauge). Below atmospheric is vacuum, down to absolute zero.',
             sinkCurrentFlow: 'Flow currently absorbed by the outlet.',
@@ -1132,7 +1154,21 @@ const LEGACY_PT_TO_EN = {
     'Efetividade máxima': 'Maximum effectiveness',
     'Volume interno por corrente (L)': 'Holdup volume per stream (L)',
     'Volume interno por corrente': 'Holdup volume per stream',
-    'Calor específico': 'Specific heat'
+    'Calor específico': 'Specific heat',
+    'Especificar vazão por': 'Specify flow as',
+    'Volumétrica': 'Volumetric',
+    'Mássica': 'Mass',
+    'Molar': 'Molar',
+    'Molar (requer massa molar)': 'Molar (requires molar mass)',
+    'Vazão mássica': 'Mass flow',
+    'Vazão molar': 'Molar flow',
+    'Vazão volumétrica': 'Volumetric flow',
+    'Equivalente volumétrico': 'Volumetric equivalent',
+    'Equivalente mássico': 'Mass equivalent',
+    'Equivalente molar': 'Molar equivalent',
+    'Massa molar (g/mol)': 'Molar mass (g/mol)',
+    'Massa molar': 'Molar mass',
+    'Não definida': 'Undefined'
 };
 
 const FLUID_NAME_VARIANTS = {

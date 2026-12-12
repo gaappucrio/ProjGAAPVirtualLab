@@ -22,6 +22,8 @@ const PADROES_HIDRAULICOS = Object.freeze({
     densidadePadraoKgM3: 997,
     viscosidadePadraoPaS: 0.00089,
     calorEspecificoPadraoJkgK: 4182,
+    // Massa molar da água, H2O (IUPAC, pesos atômicos padrão): 18,015 g/mol = kg/kmol.
+    massaMolarAguaGMol: 18.015,
     pressaoVaporPadraoBar: 0.0317,
     pressaoAtmosfericaPadraoBar: 1.01325,
     vazaoMaximaRedeLps: 500,
@@ -43,6 +45,7 @@ export const DEFAULT_DESIGN_VELOCITY_MPS = PADROES_HIDRAULICOS.velocidadeProjeto
 export const DEFAULT_FLUID_DENSITY_KG_M3 = PADROES_HIDRAULICOS.densidadePadraoKgM3;
 export const DEFAULT_FLUID_VISCOSITY_PA_S = PADROES_HIDRAULICOS.viscosidadePadraoPaS;
 export const DEFAULT_FLUID_SPECIFIC_HEAT_JKGK = PADROES_HIDRAULICOS.calorEspecificoPadraoJkgK;
+export const WATER_MOLAR_MASS_G_MOL = PADROES_HIDRAULICOS.massaMolarAguaGMol;
 export const DEFAULT_FLUID_VAPOR_PRESSURE_BAR = PADROES_HIDRAULICOS.pressaoVaporPadraoBar;
 export const DEFAULT_ATMOSPHERIC_PRESSURE_BAR = PADROES_HIDRAULICOS.pressaoAtmosfericaPadraoBar;
 export const MAX_NETWORK_FLOW_LPS = PADROES_HIDRAULICOS.vazaoMaximaRedeLps;

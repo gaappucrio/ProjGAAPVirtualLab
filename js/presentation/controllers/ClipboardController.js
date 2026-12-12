@@ -27,7 +27,10 @@ const CLONEABLE_PROPERTIES_BY_TYPE = {
         'pressaoFonteBar',
         'vazaoMaxima',
         'fluidoEntrada',
-        'fluidoEntradaPresetId'
+        'fluidoEntradaPresetId',
+        // Ausentes em arquivos antigos: a fonte nova já nasce volumétrica, que era o único modo.
+        'modoVazaoMaxima',
+        'vazaoMaximaEspecificada'
     ],
     sink: [
         'pressaoSaidaBar',

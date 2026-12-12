@@ -1,11 +1,13 @@
 import { FLUID_PRESETS } from '../../../application/config/FluidPresets.js';
+import { MODOS_VAZAO_FONTE } from '../../../domain/components/FonteLogica.js';
+import { getFluidMolarMassGMol } from '../../../domain/components/Fluido.js';
 import { DEFAULT_ATMOSPHERIC_PRESSURE_BAR } from '../../../domain/units/HydraulicUnits.js';
 import {
     CUSTOM_FLUID_COLOR_OPTIONS,
     getFluidVisualStyle,
     resolveCustomFluidColor
 } from '../../../infrastructure/rendering/FluidVisualStyle.js';
-import { getUnitStep, toDisplayValue } from '../../units/DisplayUnits.js';
+import { getUnitStep, getUnitSymbol, toDisplayValue } from '../../units/DisplayUnits.js';
 import { getFluidNameVariants, translateFluidName, translateLiteral } from '../../i18n/LanguageManager.js';
 import {
     ComponentEventPayloads,
@@ -54,6 +56,7 @@ function getCurrentSourceFluidPresetId(comp) {
     const presetSalvo = comp.fluidoEntradaPresetId && FLUID_PRESETS[comp.fluidoEntradaPresetId];
     if (presetSalvo && getFluidNameVariants(presetSalvo.nome).some((name) =>
         String(name || '').trim() === String(fluido.nome || '').trim())) {
+        completarMassaMolarDoPreset(fluido, presetSalvo);
         return comp.fluidoEntradaPresetId;
     }
 
@@ -69,8 +72,16 @@ function getCurrentSourceFluidPresetId(comp) {
     );
 
     const inferredPresetId = match ? match[0] : 'custom';
+    if (match) completarMassaMolarDoPreset(fluido, match[1]);
     comp.fluidoEntradaPresetId = inferredPresetId;
     return inferredPresetId;
+}
+
+// Arquivos anteriores à massa molar gravam o fluido do preset sem ela: completa com a do preset.
+function completarMassaMolarDoPreset(fluido, preset) {
+    if (getFluidMolarMassGMol(fluido) === null && preset?.massaMolarGMol) {
+        fluido.massaMolarGMol = preset.massaMolarGMol;
+    }
 }
 
 function getDefaultCustomFluidColor(fluido) {
@@ -115,7 +126,10 @@ function sourceFluidFieldValues(fluido) {
         'input-source-fluid-cp': String(Number(Number(fluido.calorEspecificoJkgK).toFixed(1))),
         // Algarismos significativos: a Pv do óleo (1e-4 bar) aparecia como 0.000.
         'input-source-fluid-vapor': String(displayEditableUnitValue('pressureBaseAbs', fluido.pressaoVaporBar, 3)),
-        'input-source-fluid-atm': displayUnitValue('pressureBaseAbs', fluido.pressaoAtmosfericaBar, 3)
+        'input-source-fluid-atm': displayUnitValue('pressureBaseAbs', fluido.pressaoAtmosfericaBar, 3),
+        'input-source-fluid-molar-mass': getFluidMolarMassGMol(fluido) === null
+            ? ''
+            : String(Number(getFluidMolarMassGMol(fluido).toFixed(3)))
     };
 }
 
@@ -144,6 +158,8 @@ function applySourceFluid(comp, dados, presetId, { manterNomeDigitado = false } 
     if (presetSelect) presetSelect.value = presetId;
     updateCustomColorControls(presetId === 'custom');
     syncSourceFluidInputs(comp.fluidoEntrada, { manterNomeDigitado });
+    // ρ e M mudam os equivalentes, e sem massa molar o modo molar cai para mássico.
+    syncSourceFlowFields(comp);
     comp.notify(ComponentEventPayloads.state({ fluidUpdate: true }));
     notifyPanelRefresh();
 }
@@ -152,6 +168,105 @@ function applySourceFluid(comp, dados, presetId, { manterNomeDigitado = false } 
 function sourceAtmosphericBar(comp) {
     const patm = Number(comp?.fluidoEntrada?.pressaoAtmosfericaBar);
     return Number.isFinite(patm) && patm > 0 ? patm : DEFAULT_ATMOSPHERIC_PRESSURE_BAR;
+}
+
+const SOURCE_FLOW_MODE_CATEGORY = Object.freeze({
+    [MODOS_VAZAO_FONTE.VOLUMETRICA]: 'flow',
+    [MODOS_VAZAO_FONTE.MASSICA]: 'massFlow',
+    [MODOS_VAZAO_FONTE.MOLAR]: 'molarFlow'
+});
+
+const SOURCE_FLOW_EQUIVALENT_LABELS = Object.freeze({
+    [MODOS_VAZAO_FONTE.VOLUMETRICA]: 'Equivalente volumétrico',
+    [MODOS_VAZAO_FONTE.MASSICA]: 'Equivalente mássico',
+    [MODOS_VAZAO_FONTE.MOLAR]: 'Equivalente molar'
+});
+
+const SOURCE_FLOW_MODES = [MODOS_VAZAO_FONTE.VOLUMETRICA, MODOS_VAZAO_FONTE.MASSICA, MODOS_VAZAO_FONTE.MOLAR];
+
+// Valores e atributos dos campos de vazão máxima no modo atual: a mesma fonte para a renderização e
+// para a ressincronização depois de trocar o modo ou o fluido.
+export function sourceFlowFieldState(comp) {
+    const modo = comp.getModoVazaoMaxima();
+    const categoria = SOURCE_FLOW_MODE_CATEGORY[modo];
+    const valorModo = comp.getVazaoMaximaNoModo(modo) ?? 0;
+    const limiteMaximoModo = comp.converterLpsParaModo(VALIDATION_LIMITS.sourceFlowLps.max, modo);
+    const equivalentes = SOURCE_FLOW_MODES
+        .filter((outroModo) => outroModo !== modo)
+        .map((outroModo) => {
+            const valor = comp.getVazaoMaximaNoModo(outroModo);
+            const outraCategoria = SOURCE_FLOW_MODE_CATEGORY[outroModo];
+            return {
+                modo: outroModo,
+                rotulo: `${translateLiteral(SOURCE_FLOW_EQUIVALENT_LABELS[outroModo])} (${getUnitSymbol(outraCategoria)})`,
+                texto: valor === null ? translateLiteral('Não definida') : displayUnitValue(outraCategoria, valor, 3)
+            };
+        });
+    return {
+        modo,
+        rotulo: `${translateLiteral('Vazão máxima')} (${getUnitSymbol(categoria)})`,
+        valor: displayEditableUnitValue(categoria, valorModo, 3),
+        // Passo de 1 L/s convertido para o modo (≈ 1 kg/s de água), como era o passo volumétrico.
+        passo: displayStep(categoria, comp.converterLpsParaModo(1, modo) || 1),
+        maximo: limiteMaximoModo === null ? '' : displayBound(categoria, limiteMaximoModo),
+        molarDisponivel: comp.podeUsarModoVazao(MODOS_VAZAO_FONTE.MOLAR),
+        equivalentes
+    };
+}
+
+function renderSourceFlowFields(comp) {
+    const estado = sourceFlowFieldState(comp);
+    const opcao = (modo, rotulo, disabled = false) => `<option value="${modo}" ${estado.modo === modo ? 'selected' : ''} ${disabled ? 'disabled' : ''}>${translateLiteral(rotulo)}</option>`;
+    const equivalentes = estado.equivalentes.map((item, indice) => `
+            <div class="prop-group">
+                <label for="disp-vazao-fonte-equivalente-${indice}" id="label-vazao-fonte-equivalente-${indice}" ${hintAttr(TOOLTIP.sourceFlowEquivalent)}>${escapeHtml(item.rotulo)}</label>
+                <input type="text" id="disp-vazao-fonte-equivalente-${indice}" ${hintAttr(TOOLTIP.sourceFlowEquivalent)} value="${escapeHtml(item.texto)}" disabled>
+            </div>`).join('');
+
+    return `
+            <div class="prop-group">
+                <label for="sel-source-flow-mode" ${hintAttr(TOOLTIP.sourceFlowMode)}>${translateLiteral('Especificar vazão por')}</label>
+                <select id="sel-source-flow-mode" ${hintAttr(TOOLTIP.sourceFlowMode)}>
+                    ${opcao(MODOS_VAZAO_FONTE.VOLUMETRICA, 'Volumétrica')}
+                    ${opcao(MODOS_VAZAO_FONTE.MASSICA, 'Mássica')}
+                    ${opcao(MODOS_VAZAO_FONTE.MOLAR, estado.molarDisponivel ? 'Molar' : 'Molar (requer massa molar)', !estado.molarDisponivel)}
+                </select>
+            </div>
+            <div class="prop-group">
+                <label for="input-vazao-fonte-max" id="label-vazao-fonte-max" ${hintAttr(TOOLTIP.sourceFlow)}>${escapeHtml(estado.rotulo)}</label>
+                <input type="number" id="input-vazao-fonte-max" ${hintAttr(TOOLTIP.sourceFlow)} value="${estado.valor}" step="${estado.passo}" min="0" ${estado.maximo === '' ? '' : `max="${estado.maximo}"`}>
+            </div>
+            ${equivalentes}`;
+}
+
+// O painel não é redesenhado na troca de modo nem de fluido: realinha rótulo, valor e equivalentes.
+function syncSourceFlowFields(comp) {
+    const estado = sourceFlowFieldState(comp);
+    const select = byId('sel-source-flow-mode');
+    if (select) {
+        select.value = estado.modo;
+        const opcaoMolar = select.querySelector?.(`option[value="${MODOS_VAZAO_FONTE.MOLAR}"]`);
+        if (opcaoMolar) {
+            opcaoMolar.disabled = !estado.molarDisponivel;
+            opcaoMolar.textContent = translateLiteral(estado.molarDisponivel ? 'Molar' : 'Molar (requer massa molar)');
+        }
+    }
+    const label = byId('label-vazao-fonte-max');
+    if (label) label.textContent = estado.rotulo;
+    const input = byId('input-vazao-fonte-max');
+    if (input) {
+        input.value = estado.valor;
+        input.defaultValue = String(estado.valor);
+        input.step = estado.passo;
+        if (estado.maximo === '') input.removeAttribute?.('max');
+        else input.max = estado.maximo;
+    }
+    estado.equivalentes.forEach((item, indice) => {
+        const labelEquivalente = byId(`label-vazao-fonte-equivalente-${indice}`);
+        if (labelEquivalente) labelEquivalente.textContent = item.rotulo;
+        const campo = byId(`disp-vazao-fonte-equivalente-${indice}`);
+        if (campo) campo.value = item.texto;
+    });
 }
 
 function renderSourceFluidFields(comp) {
@@ -198,6 +313,10 @@ function renderSourceFluidFields(comp) {
             ${makeUnitLabel('Pressão Atmosférica', 'pressureBaseAbs', TOOLTIPS.fluido.pressaoAtmosferica)}
             <input type="number" id="input-source-fluid-atm" title="${TOOLTIPS.fluido.pressaoAtmosferica}" value="${campos['input-source-fluid-atm']}" step="${displayStep('pressureBaseAbs', 0.001)}" min="${displayBound('pressureBaseAbs', 0.5)}" max="${displayBound('pressureBaseAbs', 2)}">
         </div>
+        <div class="prop-group">
+            <label for="input-source-fluid-molar-mass" title="${TOOLTIPS.fluido.massaMolar}">Massa molar (g/mol)</label>
+            <input type="number" id="input-source-fluid-molar-mass" title="${TOOLTIPS.fluido.massaMolar}" value="${campos['input-source-fluid-molar-mass']}" placeholder="${translateLiteral('Não definida')}" step="any" min="${VALIDATION_LIMITS.molarMassGMol.min}" max="${VALIDATION_LIMITS.molarMassGMol.max}">
+        </div>
         ${renderCustomColorSwatches(fluido, currentPreset)}
     `;
 }
@@ -223,6 +342,7 @@ function applySourceFluidFromInputs(comp) {
     const inputTemp = byId('input-source-fluid-temp');
     const inputVapor = byId('input-source-fluid-vapor');
     const inputAtm = byId('input-source-fluid-atm');
+    const inputMolarMass = byId('input-source-fluid-molar-mass');
 
     // Só vai ao domínio (e só é validado) o que o aluno editou. O resto fica como está (cp, Patm, nome) ou
     // é recalculado na nova temperatura (ρ, μ, Pv). Reenviar o texto da tela arredondaria valores: 25 °C
@@ -253,9 +373,22 @@ function applySourceFluidFromInputs(comp) {
             key: 'pressaoAtmosfericaBar',
             input: inputAtm,
             validate: () => InputValidator.validatePressure(pressureInputValue('input-source-fluid-atm', NaN), 2, 'Pressão Atmosférica', 'pressureBaseAbs')
+        },
+        {
+            key: 'massaMolarGMol',
+            input: inputMolarMass,
+            // Campo vazio = massa molar não definida (a vazão molar fica indisponível).
+            validate: () => (String(inputMolarMass.value).trim() === ''
+                ? { valid: true, value: null }
+                : InputValidator.validateNumber(
+                    inputMolarMass.value,
+                    VALIDATION_LIMITS.molarMassGMol.min,
+                    VALIDATION_LIMITS.molarMassGMol.max,
+                    'Massa molar'
+                ))
         }
     ]);
-    [inputDensity, inputViscosity, inputSpecificHeat, inputTemp, inputVapor, inputAtm].forEach((input) => {
+    [inputDensity, inputViscosity, inputSpecificHeat, inputTemp, inputVapor, inputAtm, inputMolarMass].forEach((input) => {
         if (input) clearInputError(input);
     });
     errors.forEach(({ input, error }) => showInputError(input, error));
@@ -320,6 +453,7 @@ function bindSourceFluidProperties(comp) {
             calorEspecificoJkgK: preset.calorEspecificoJkgK,
             pressaoVaporBar: preset.pressaoVaporBar,
             pressaoAtmosfericaBar: preset.pressaoAtmosfericaBar,
+            massaMolarGMol: preset.massaMolarGMol ?? null,
             corVisual: preset.corVisual || null
         }, presetId);
     });
@@ -340,7 +474,8 @@ function bindSourceFluidProperties(comp) {
         'input-source-fluid-cp',
         'input-source-fluid-temp',
         'input-source-fluid-vapor',
-        'input-source-fluid-atm'
+        'input-source-fluid-atm',
+        'input-source-fluid-molar-mass'
     ].forEach((id) => {
         bind(id, id === 'input-source-fluid-name' ? 'input' : 'change', () => applySourceFluidFromInputs(comp));
     });
@@ -353,10 +488,7 @@ export const SOURCE_PROPERTIES_PRESENTER = {
                 ${makeUnitLabel('Pressão de alimentação', 'pressure', TOOLTIP.sourcePressure)}
                 <input type="number" id="input-pressao-fonte" ${hintAttr(TOOLTIP.sourcePressure)} value="${displayEditableUnitValue('pressure', comp.pressaoFonteBar, 3)}" step="${displayStep('pressure', 0.01)}" min="${displayBound('pressure', -sourceAtmosphericBar(comp))}" max="${displayBound('pressure', VALIDATION_LIMITS.sourcePressureBarG.max)}">
             </div>
-            <div class="prop-group">
-                ${makeUnitLabel('Vazão máxima', 'flow', TOOLTIP.sourceFlow)}
-                <input type="number" id="input-vazao-fonte-max" ${hintAttr(TOOLTIP.sourceFlow)} value="${displayEditableUnitValue('flow', comp.vazaoMaxima, 3)}" step="${displayStep('flow', 1)}" min="${displayBound('flow', VALIDATION_LIMITS.sourceFlowLps.min)}" max="${displayBound('flow', VALIDATION_LIMITS.sourceFlowLps.max)}">
-            </div>
+            ${renderSourceFlowFields(comp)}
             <div class="prop-group">
                 ${makeUnitLabel('Vazão atual', 'flow', TOOLTIP.sourceCurrentFlow)}
                 <input type="text" id="disp-vazao-fonte" ${hintAttr(TOOLTIP.sourceCurrentFlow)} value="${displayUnitValue('flow', comp.fluxoReal, 2)}" disabled>
@@ -384,12 +516,35 @@ export const SOURCE_PROPERTIES_PRESENTER = {
         });
 
         bind('input-vazao-fonte-max', 'change', () => {
+            const modo = comp.getModoVazaoMaxima();
+            const categoria = SOURCE_FLOW_MODE_CATEGORY[modo];
+            const fatorLps = comp.fatorModoParaLps(modo);
             validateInputWithFeedback(
                 inputFlow,
-                (value, name) => InputValidator.validateFlow(baseFromDisplay('flow', value), VALIDATION_LIMITS.sourceFlowLps.max, name, 'flow'),
+                // O limite continua o de antes, em L/s: o valor do modo é convertido só para conferir.
+                (value, name) => {
+                    const valorBase = baseFromDisplay(categoria, value);
+                    const resultado = InputValidator.validateFlow(
+                        Number.isFinite(valorBase) && fatorLps ? valorBase * fatorLps : NaN,
+                        VALIDATION_LIMITS.sourceFlowLps.max,
+                        name,
+                        'flow'
+                    );
+                    return resultado.valid ? { valid: true, value: valorBase } : resultado;
+                },
                 'Vazão máxima',
-                (value) => { comp.vazaoMaxima = value; }
+                (value) => { comp.definirVazaoMaximaNoModo(value); }
             );
+            syncSourceFlowFields(comp);
+        });
+
+        bind('sel-source-flow-mode', 'change', (event) => {
+            if (!comp.definirModoVazaoMaxima(event.target.value)) {
+                event.target.value = comp.getModoVazaoMaxima();
+            }
+            syncSourceFlowFields(comp);
+            comp.notify(ComponentEventPayloads.state({ vazaoMaxima: comp.vazaoMaxima }));
+            notifyPanelRefresh();
         });
 
         bindSourceFluidProperties(comp);
