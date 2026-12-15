@@ -14,6 +14,16 @@ Origem: revisão de fidelidade ao DWSIM de 2026-11-26.
 | 4 | **Conversão dos ganhos do PID no importador.** O DWSIM normaliza o erro pelo setpoint (`BaseSP`) e calcula a saída como `OutputAbs = (1 ∓ Output)·BaseSP`. Os ganhos não são equivalentes aos do GAAP. | Uma planta `.dwxmz` com PID ativo e o histórico do controlador. |
 | 5 | **Validador compara com o modo estacionário.** O tanque agora é importado aberto, como no modo dinâmico do DWSIM (`Tank.vb`: P_saída = 101325 + ρ·g·nível). Os resultados salvos nos dois `.dwxmz` de `Testes/plantas dwsim/` são do modo estacionário (confirmado em 2026-11-26: tanque passante a 4,31 barg), onde `P2 = Pi − ΔP`. Por isso o placar caiu de 51/81 para 39/81: as linhas do tanque e as vazões a jusante não batem. | Salvar as mesmas plantas rodadas em modo dinâmico até o regime, para o validador comparar com a referência certa. |
 
+## Aguardando revisão independente
+
+Mudanças de 2026-12-15 que passaram em `npm test` (402/402), no `validar:dwsim` (66/71, inalterado) e no build, mas ainda não tiveram uma revisão por outro agente ou pessoa (a cota do agy acabou). Detalhes de cada uma em `REFACTORING_SUMMARY.md`.
+
+| Mudança | Onde olhar | O que conferir |
+|---|---|---|
+| **Piso de pressão de vapor (pendência 16, opção B), depois das correções da 1ª revisão.** A 1ª revisão (agy) achou cascata perdendo massa, ciclo com `releaseConflictingCaps`, ciclo com bomba a jusante, critério de fronteira global e sem distinção térmica, bifurcação e perfil do cano abaixo do vácuo; tudo foi corrigido. Falta revisar as correções. | `GlobalHydraulicSolver.js`: `updateVaporFloors`, `releaseVaporFloor`, `vaporFloorBoundaryGroups`, `inspectVaporFloorDownstream`, `restoreVaporFloorFlows`, `pumpHasOpenSupply`, `isStructurallyFlatLink`, `activeSetSignature`, `writeConnectionStates`. Testes em `piso-vapor.test.mjs`. | Regressões das correções; convergência do conjunto ativo (sem `global_status_not_settled`); massa fechando em cascata; vaso fechado real travado (não testado); a limitação conhecida da partida de sifão com canos longos (cavidade inercial abre antes do piso). |
+| **Remoção da opção `considerarPerdaEstrangulamento` da válvula (pendência 7).** | `ValvulaLogica.js`, painel e `PropertyLiveUpdater`, `ClipboardController`, `SimulationDataExporter`, `LanguageManager` (PT/EN), `DwsimImporter`, `FlowchartPersistence`, `ValveSizingDiagnostics`. | Nenhuma referência restante; arquivos antigos com o campo abrem sem erro (o campo é ignorado); i18n PT/EN em sincronia. |
+| **Trocador com cavidade na porta de entrada (pendência 17).** | `TrocadorCalorLogico.js`: `getVazaoCorrenteLps` e `resetEstadoHidraulicoStream`. Teste em `separacao-coluna.test.mjs`. | Balanço térmico com a vazão interna; limpeza do estado antigo no reset parcial; efeito em trocador com as duas correntes ligadas. |
+
 ## Sem decisão ou para depois
 
 | # | Pendência | Observação |
