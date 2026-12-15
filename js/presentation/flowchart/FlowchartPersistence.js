@@ -31,6 +31,8 @@ const COMPONENT_V1_DEFAULTS = {
     },
     pump: (properties) => {
         setIfMissing(properties, 'modoCurva', 'curva');
+        // Antes da curva de potência com P0, a bomba sem vazão não consumia nada.
+        setIfMissing(properties, 'potenciaShutoffFracao', 0);
     },
     tank: (properties) => {
         // Arquivos antigos: tanque aberto, com coluna de líquido, perdas nos bocais ligadas e sem PSV.

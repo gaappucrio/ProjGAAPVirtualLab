@@ -100,11 +100,36 @@ O simulador permite a alteração da rotação da bomba (Atuador de acionamento 
 A eficiência é invariante ao longo da parábola de afinidade, porque o ponto de melhor eficiência (BEP) acompanha a rotação. É o mesmo tratamento do DWSIM (`Pump.vb`, modo Curves: carga e NPSHr × $s^2$, potência × $s^3$, eficiência lida em $Q/s$).
 
 ### Curva de Eficiência
-A eficiência é uma parábola em torno do BEP (`BombaLogica.getEficienciaInstantanea`):
+A base da eficiência é uma parábola em torno do BEP (`BombaLogica.getCurvaEficienciaBase`):
 
 $$\eta(Q) = \eta_{max} \cdot \left(1 - 0{,}32\left(\frac{Q - Q_{BEP}}{Q_{BEP}}\right)^2\right), \qquad Q_{BEP} = f_{BEP} \cdot Q_{max} \cdot \omega$$
 
 com $f_{BEP}$ = `fracaoMelhorEficiencia` (padrão 0,72) e $\eta$ limitada a $[\min(0{,}18;\ \eta_{max});\ \eta_{max}]$. O valor reportado no ponto de operação é o mesmo da curva do gráfico e do exportador. É um modelo didático, não uma norma; quando a bomba vem do DWSIM com curvas, o importador toma $\eta_{max}$ e $f_{BEP}$ do ponto de maior eficiência da curva.
+
+A eficiência reportada (painel, gráfico, exportação) é $\eta = P_{hid}/P_{eixo}$, com $P_{eixo}$ da curva de potência abaixo; ela coincide com a parábola a partir do BEP e cai a 0 em $Q = 0$.
+
+### Curva de Potência no Eixo e Shutoff
+Com $P_{hid} = \Delta P \cdot Q$ (`getPotenciaHidraulicaKw`), a potência no eixo é (`BombaLogica.getCurvaPotenciaEixoKw`):
+
+$$P_{eixo}(Q) = \frac{P_{hid}(Q)}{\eta_{base}(Q)} + P_0 \left(1 - \frac{Q}{Q_{BEP}}\right)^2 \;\;(Q < Q_{BEP}), \qquad P_0 = f_{sh} \cdot P_{BEP}, \quad P_{BEP} = \frac{P_{hid}(Q_{BEP})}{\eta_{max}}$$
+
+- $f_{sh}$ = `potenciaShutoffFracao` (padrão 0,45, editável de 0 a 200%): potência com a descarga fechada como fração da potência no BEP. O segundo termo representa as perdas que só existem abaixo do BEP (recirculação, atrito de disco sem vazão para levar o calor); ele some no BEP, então $\eta_{max}$ e $Q_{BEP}$ não mudam e $\eta \le \eta_{max}$ em toda a curva.
+- $P_{BEP}$ escala com $\omega^3$ e com $\rho$, então $P_0$ segue as leis de afinidade.
+- $f_{sh} = 0$ reproduz o modelo anterior e o DWSIM. No `Pump.vb`, com vazão zero o cálculo sai antes das curvas e zera a potência (linhas 693-725); no modo Curves a potência vem da curva de potência, se habilitada, ou de $\dot m g H/\eta$ (linhas 850-856).
+- Não há norma com um percentual fixo de potência no shutoff: o padrão 0,45 é didático, apoiado na indicação de que, em baixa vazão, uma bomba radial típica consome menos da metade da potência do BEP ([Pumps & Systems](https://pumpsandsystems.com/follow-these-steps-more-reliable-pump)). Bombas de fluxo misto e axiais podem passar de 100%.
+- No modo ΔP fixo não há BEP e o termo não existe.
+- O exportador de curvas para o DWSIM grava essa mesma curva de potência (com $P_0$ em $Q = 0$) e a eficiência correspondente, com piso de 0,1% só no ponto $Q = 0$: o `Pump.vb` lança erro com $\eta \le 0$ em qualquer vazão positiva (linhas 826-828). O importador lê $f_{sh}$ da curva de potência do DWSIM quando ela começa em $Q \approx 0$ (razão entre o primeiro ponto e a potência interpolada no BEP); sem ela, grava o padrão. Arquivos salvos antes dessa curva (sem o campo) abrem com $f_{sh} = 0$, o comportamento da época.
+
+### Aquecimento pelas Perdas e Vazão Mínima Térmica
+As perdas $P_{eixo} - P_{hid}$ viram calor no líquido. Pelo balanço de energia ([Engineering ToolBox](https://www.engineeringtoolbox.com/pumps-temperature-increase-d_313.html)), a elevação de temperatura de quem passa pela bomba é (`GlobalHydraulicSolver.evaluatePumpHeating`):
+
+$$\Delta T = \frac{P_{eixo} - P_{hid}}{\dot m \, c_p}$$
+
+Perto do BEP é desprezível (centésimos de grau na bomba padrão), mas cresce sem limite quando $Q \to 0$. O GAAP usa $\Delta T$ **só para aviso**: a temperatura do escoamento não muda (no DWSIM, `H2 = Hi + potência·η/ṁ`, então as perdas também não aquecem o fluido). Com o líquido a $T + \Delta T$, recalcula-se o $NPSH_a$ estático com $P_{vap}(T + \Delta T)$:
+- **`pump_shutoff`**: bomba ligada sem vazão; toda a potência aquece o líquido parado na carcaça (em operação real, até vaporizar).
+- **`pump_low_flow_heating`**: o $NPSH_a$ frio basta para o $NPSH_r$, mas o do líquido aquecido não; a bomba está abaixo da vazão mínima térmica (conceito usado por fabricantes, ver [Pumps & Systems](https://pumpsandsystems.com/stable-versus-thermal-minimum-continuous-flow-centrifugal-pumps)). Usar a folga de NPSH como critério é uma escolha de modelagem do GAAP; não verifiquei se é a mesma de alguma norma.
+
+A altura relativa entra pelo $NPSH_a$: com a bomba acima do tanque, a folga já começa menor e o aviso térmico aparece com menos aquecimento. A curva de $NPSH_r$ não foi alterada para baixa vazão (recirculação na sucção): faltou uma referência acessível com o formato dessa curva.
 
 ### Avaliação de Cavitação (NPSH)
 A cavitação é modelada dinamicamente através do balanço de energia na linha de sucção.

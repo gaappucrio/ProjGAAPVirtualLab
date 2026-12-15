@@ -63,6 +63,24 @@ export function formatPumpPowerKw(valueKw) {
     return Number.isFinite(valueKw) ? valueKw.toFixed(3) : '0.000';
 }
 
+// Potência no shutoff (fração da potência no BEP) mostrada em %.
+export function formatShutoffPowerPct(fraction) {
+    const number = Number(fraction);
+    return Number.isFinite(number) ? Number((number * 100).toFixed(1)) : 0;
+}
+
+// Elevação de temperatura do líquido pelas perdas da bomba (diferença: °F escala 1,8; °C e K iguais).
+export function formatPumpLossHeating(pump) {
+    const condition = pump?.getCondicaoTermica?.() ?? 'ok';
+    if (condition === 'shutoff') return translateLiteral('Shutoff: o líquido parado só aquece');
+    const deltaC = Number(pump?.elevacaoTemperaturaPerdasC);
+    if (!Number.isFinite(deltaC) || deltaC <= 0) return '—';
+    const symbol = getUnitSymbol('temperature');
+    const delta = symbol === '°F' ? deltaC * 1.8 : deltaC;
+    const text = `+${delta < 0.1 ? delta.toFixed(3) : delta.toFixed(2)} ${symbol === 'K' ? 'K' : symbol}`;
+    return condition === 'aquecimento' ? `${text} (${translateLiteral('NPSH insuficiente se aquecido')})` : text;
+}
+
 // Percentuais (abertura, acionamento, set point): aceitam decimais (0,1 %) em vez de inteiros.
 export function displayPercent(value) {
     const number = Number(value);

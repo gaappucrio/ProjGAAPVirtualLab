@@ -20,7 +20,15 @@ import { localizeElement, translateLiteral } from '../i18n/LanguageManager.js';
 import { resolvePipePressureProfile } from '../monitoring/PipePressureProfile.js';
 import { resolveSinkPressureProfile } from '../monitoring/SinkPressureProfile.js';
 import { byId, isActive, setValue } from './PropertyDomAdapter.js';
-import { displayPercent, formatMeasuredValue, formatPumpPowerKw, formatResidenceTime, isIdealPipe, setFieldValue } from './PropertyValueFormatters.js';
+import {
+    displayPercent,
+    formatMeasuredValue,
+    formatPumpLossHeating,
+    formatPumpPowerKw,
+    formatResidenceTime,
+    isIdealPipe,
+    setFieldValue
+} from './PropertyValueFormatters.js';
 import { updateTankControlAvailabilityUI } from './TankSaturationAlertPresenter.js';
 import { syncCustomSelectValue } from './CustomSelect.js';
 import { syncValveCharacteristicTableField } from './component/ValveComponentPropertiesPresenter.js';
@@ -393,6 +401,7 @@ function updatePumpValues(component, { monitorController } = {}) {
     setFieldValue('disp-margem-npsh-bomba', getPumpNpshMargin(component), 'length', 2);
     updatePumpSuctionAlert(component);
     setValue('disp-eficiencia-bomba', `${(component.eficienciaAtual * 100).toFixed(0)}%`);
+    setValue('disp-aquecimento-bomba', formatPumpLossHeating(component));
     monitorController?.refreshPump(component);
 }
 

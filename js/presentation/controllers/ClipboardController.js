@@ -1,5 +1,5 @@
 import { ComponentEventPayloads } from '../../application/events/EventPayloads.js';
-import { BombaLogica } from '../../domain/components/BombaLogica.js';
+import { BombaLogica, POTENCIA_SHUTOFF_FRACAO_MAX, POTENCIA_SHUTOFF_FRACAO_PADRAO } from '../../domain/components/BombaLogica.js';
 import { DrenoLogico } from '../../domain/components/DrenoLogico.js';
 import { FonteLogica } from '../../domain/components/FonteLogica.js';
 import { cloneFluido } from '../../domain/components/Fluido.js';
@@ -49,6 +49,7 @@ const CLONEABLE_PROPERTIES_BY_TYPE = {
         'npshRequeridoAtualM',
         'tempoRampaSegundos',
         'fracaoMelhorEficiencia',
+        'potenciaShutoffFracao',
         'modoCurva'
     ],
     valve: [
@@ -228,6 +229,19 @@ export function applyComponentClipboardSnapshot(snapshot, component, { tag } = {
         if (!('pressaoAlivioBar' in properties)) component.pressaoAlivioBar = null;
         // Campo ausente (arquivo antigo) ou inválido: PI zerado, como antes de o estado ser gravado.
         component.setEstadoControleNivel?.(snapshot.estadoControleNivel);
+    }
+
+    // Arquivos anteriores à potência no shutoff não a gravam: a bomba sem vazão não consumia nada (fração 0).
+    if (snapshot.type === 'pump' && !('potenciaShutoffFracao' in (snapshot.properties || {}))) {
+        component.potenciaShutoffFracao = 0;
+    }
+    // Potência no shutoff de arquivo editado à mão: fora de 0–200% (ou não numérica) volta ao padrão.
+    if (snapshot.type === 'pump' && Object.hasOwn(component, 'potenciaShutoffFracao')) {
+        const bruto = component.potenciaShutoffFracao;
+        const fracao = typeof bruto === 'number' || (typeof bruto === 'string' && bruto.trim() !== '') ? Number(bruto) : NaN;
+        component.potenciaShutoffFracao = Number.isFinite(fracao) && fracao >= 0 && fracao <= POTENCIA_SHUTOFF_FRACAO_MAX
+            ? fracao
+            : POTENCIA_SHUTOFF_FRACAO_PADRAO;
     }
 
     // Tabela da válvula vinda de arquivo editado à mão: guarda só a forma normalizada (ou a reta padrão),

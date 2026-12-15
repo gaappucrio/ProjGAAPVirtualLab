@@ -11,6 +11,7 @@ import {
     displayEditableUnitValue,
     displayStep,
     displayUnitValue,
+    escapeHtml,
     getPresentationEngine,
     hintAttr,
     makeLabel,
@@ -22,7 +23,15 @@ import {
     validateInputWithFeedback
 } from '../PropertyPresenterShared.js';
 import { translateLiteral } from '../../i18n/LanguageManager.js';
-import { displayPercent, formatMeasuredValue, formatPumpPowerKw, parsePercentInput } from '../PropertyValueFormatters.js';
+import {
+    displayPercent,
+    formatMeasuredValue,
+    formatPumpLossHeating,
+    formatPumpPowerKw,
+    formatShutoffPowerPct,
+    parsePercentInput
+} from '../PropertyValueFormatters.js';
+import { POTENCIA_SHUTOFF_FRACAO_MAX } from '../../../domain/components/BombaLogica.js';
 import { VALIDATION_LIMITS } from '../../validation/ValidationLimits.js';
 
 function getThemeAwareAlertColors(isDark, severity) {
@@ -248,6 +257,10 @@ export const PUMP_PROPERTIES_PRESENTER = {
                 ${makeLabel('Eficiência hidráulica (%)', TOOLTIP.pumpEfficiency)}
                 <input type="number" id="input-eficiencia-bomba" ${hintAttr(TOOLTIP.pumpEfficiency)} value="${(comp.eficienciaHidraulica * 100).toFixed(0)}" step="1" min="${dpFixo ? 5 : 20}" max="100">
             </div>
+            <div class="prop-group" id="grp-potencia-shutoff-bomba" style="display:${dpFixo ? 'none' : 'block'};">
+                <label for="input-potencia-shutoff-bomba" ${hintAttr(TOOLTIP.pumpShutoffPower)}>${translateLiteral('Potência no shutoff (% da potência no BEP)')}</label>
+                <input type="number" id="input-potencia-shutoff-bomba" ${hintAttr(TOOLTIP.pumpShutoffPower)} value="${formatShutoffPowerPct(comp.potenciaShutoffFracao)}" step="1" min="0" max="${POTENCIA_SHUTOFF_FRACAO_MAX * 100}">
+            </div>
             <div class="prop-group">
                 ${makeLabel('Tempo de rampa (s)', TOOLTIP.pumpRamp)}
                 <input type="number" id="input-rampa-bomba" ${hintAttr(TOOLTIP.pumpRamp)} value="${comp.tempoRampaSegundos}" step="0.1" min="0" max="20">
@@ -272,6 +285,10 @@ export const PUMP_PROPERTIES_PRESENTER = {
             <div class="prop-group">
                 ${makeLabel('Saúde hidráulica', TOOLTIP.pumpHydraulicHealth)}
                 <input type="text" id="disp-cavitacao-bomba" ${hintAttr(TOOLTIP.pumpHydraulicHealth)} value="${(comp.fatorCavitacaoAtual * 100).toFixed(0)}%" disabled>
+            </div>
+            <div class="prop-group">
+                <label for="disp-aquecimento-bomba" ${hintAttr(TOOLTIP.pumpLossHeating)}>${translateLiteral('Aquecimento pelas perdas')}</label>
+                <input type="text" id="disp-aquecimento-bomba" ${hintAttr(TOOLTIP.pumpLossHeating)} value="${escapeHtml(formatPumpLossHeating(comp))}" disabled>
             </div>
             <div class="prop-group">
                 ${makeLabel('Eficiência atual', TOOLTIP.pumpCurrentEfficiency)}
@@ -343,6 +360,7 @@ export const PUMP_PROPERTIES_PRESENTER = {
                 if (el) el.style.display = visivel ? tipo : 'none';
             };
             mostrar('grp-vazmax-bomba', !dpFixo);
+            mostrar('grp-potencia-shutoff-bomba', !dpFixo);
             mostrar('rot-carga-curva-bomba', !dpFixo, 'inline');
             mostrar('rot-dp-fixo-bomba', dpFixo, 'inline');
             const campoEficiencia = byId('input-eficiencia-bomba');
@@ -368,6 +386,17 @@ export const PUMP_PROPERTIES_PRESENTER = {
                 'Eficiência',
                 (validated) => {
                     comp.eficienciaHidraulica = validated / 100;
+                    comp.recalcularMetricasDerivadasCurva?.();
+                }
+            );
+        });
+        bind('input-potencia-shutoff-bomba', 'change', (event) => {
+            validateInputWithFeedback(
+                event.target,
+                (value, name) => InputValidator.validateNumber(value, 0, POTENCIA_SHUTOFF_FRACAO_MAX * 100, name),
+                'Potência no shutoff',
+                (validated) => {
+                    comp.potenciaShutoffFracao = validated / 100;
                     comp.recalcularMetricasDerivadasCurva?.();
                 }
             );

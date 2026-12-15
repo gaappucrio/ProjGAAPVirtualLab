@@ -21,7 +21,13 @@ import { TanqueLogico } from '../components/TanqueLogico.js';
 import { TrocadorCalorLogico } from '../components/TrocadorCalorLogico.js';
 import { ValvulaLogica } from '../components/ValvulaLogica.js';
 import { referenciaPerdaBocal } from '../components/BocalHidraulico.js';
-import { calculateSensibleEnthalpyJkg, calculateSpecificHeatAtTemp, cloneFluido, mixFluidos } from '../components/Fluido.js';
+import {
+    calculateSensibleEnthalpyJkg,
+    calculateSpecificHeatAtTemp,
+    calculateVaporPressureAtTemp,
+    cloneFluido,
+    mixFluidos
+} from '../components/Fluido.js';
 import {
     BAR_TO_PA,
     DEFAULT_ATMOSPHERIC_PRESSURE_BAR,
@@ -2206,8 +2212,44 @@ export class GlobalHydraulicSolver {
         });
     }
 
+    // Aquecimento do líquido pelas perdas da bomba (só diagnóstico; a temperatura do escoamento não muda):
+    // ΔT = (P_eixo − P_hid) / (ṁ·cp). Com o líquido a T + ΔT, a pressão de vapor sobe e o NPSHa cai;
+    // se o NPSHa frio basta e o aquecido não, a bomba está abaixo da vazão mínima térmica.
+    // ΔT no shutoff é null (não finito: vazão zero), e a condição 'shutoff' só vale se a bomba consome
+    // potência sem vazão (P0 > 0; com fração 0 ou ΔP fixo, como no DWSIM, P_eixo(0) = 0).
+    evaluatePumpHeating(link, flowLps, suctionPressureBar, npshAvailableM, npshRequiredM, velocityHeadM = 0) {
+        const pump = link.component;
+        const drive = finiteNumber(link.drive, 0);
+        const ok = { deltaTC: 0, npshHeatedM: npshAvailableM, condition: 'ok' };
+        if (drive <= 0.01 || pump.sucaoSemLiquido) return ok;
+        if (flowLps <= EPSILON_FLOW) {
+            return pump.getPerdaBaixaVazaoKw(0, drive, link.density) > 0
+                ? { deltaTC: null, npshHeatedM: 0, condition: 'shutoff' }
+                : ok;
+        }
+        const fluid = link.fluid;
+        const temperatureC = finiteNumber(fluid?.temperatura, 25);
+        // Mesma carga efetiva do painel (reduzida pela cavitação), para ΔT bater com P_eixo − P_hid exibidos.
+        const boostBar = pump.getCargaEfetivaBar(flowLps, drive, link.density, finiteNumber(link.cavitationFactor, 1));
+        const lossesKw = Math.max(0, pump.getPotenciaEixoNoPontoKw(flowLps, boostBar, drive, link.density)
+            - pump.getPotenciaHidraulicaKw(flowLps, boostBar));
+        const cpJkgK = fluid ? calculateSpecificHeatAtTemp(fluid, temperatureC) : 4182;
+        const massKgS = lpsToM3s(flowLps) * link.density;
+        const deltaTC = (lossesKw * 1000) / Math.max(1e-9, massKgS * cpJkgK);
+        if (!fluid) return { deltaTC, npshHeatedM: npshAvailableM, condition: 'ok' };
+        const atmosphericBar = finiteNumber(fluid.pressaoAtmosfericaBar, DEFAULT_ATMOSPHERIC_PRESSURE_BAR);
+        const heatedVaporBar = Math.max(0, finiteNumber(calculateVaporPressureAtTemp(fluid, temperatureC + deltaTC), 0));
+        const marginBar = atmosphericBar + suctionPressureBar - heatedVaporBar;
+        // Mesma convenção do NPSHa frio: a carga cinética só entra no modo realista (velocityHeadM = 0 no padrão).
+        const npshHeatedM = marginBar > 0 ? ((marginBar * BAR_TO_PA) / (link.density * GRAVITY)) + velocityHeadM : 0;
+        const condition = npshAvailableM >= npshRequiredM && npshHeatedM < npshRequiredM ? 'aquecimento' : 'ok';
+        return { deltaTC, npshHeatedM, condition };
+    }
+
     applyPumpMetrics(network, solution) {
         const beyondCurve = [];
+        const shutoff = [];
+        const lowFlowHeating = [];
         network.links.forEach((link) => {
             if (link.kind !== 'pump') return;
             const pump = link.component;
@@ -2220,6 +2262,9 @@ export class GlobalHydraulicSolver {
                 pump.npshDisponivelM = this.pumpHasOpenSupply(network, link) ? parada.npshAvailableM : 0;
                 pump.npshCargaVelocidadeM = 0;
                 pump.fatorCavitacaoAtual = 1;
+                pump.elevacaoTemperaturaPerdasC = 0;
+                pump.npshDisponivelAquecidoM = pump.npshDisponivelM;
+                pump.condicaoTermica = 'ok';
                 return;
             }
             const suction = this.evaluatePumpSuction(link, flowLps, suctionPressureBar);
@@ -2230,6 +2275,14 @@ export class GlobalHydraulicSolver {
             if (!hasSupply) pump.fatorCavitacaoAtual = 0;
             else pump.fatorCavitacaoAtual = link.open ? link.cavitationFactor : suction.cavitationFactor;
             pump.eficienciaAtual = pump.getEficienciaInstantanea(flowLps);
+            const heating = hasSupply
+                ? this.evaluatePumpHeating(link, flowLps, suctionPressureBar, pump.npshDisponivelM, suction.npshRequiredM, suction.velocityHeadM)
+                : { deltaTC: 0, npshHeatedM: 0, condition: 'ok' };
+            pump.elevacaoTemperaturaPerdasC = heating.deltaTC;
+            pump.npshDisponivelAquecidoM = heating.npshHeatedM;
+            pump.condicaoTermica = heating.condition;
+            if (heating.condition === 'shutoff') shutoff.push(pump.tag || pump.id);
+            if (heating.condition === 'aquecimento') lowFlowHeating.push(pump.tag || pump.id);
             if (flowLps > EPSILON_FLOW) pump.limparSucaoSemLiquido?.();
             if (pump.temLimiteDeVazaoNaCurva?.() !== false && flowLps > pump.getVazaoMaximaCurvaLps(link.drive) * (1 + PUMP_CURVE_RANGE_TOLERANCE)) beyondCurve.push(pump.tag || pump.id);
         });
@@ -2241,6 +2294,22 @@ export class GlobalHydraulicSolver {
                 severity: 'warning',
                 componentTags: beyondCurve,
                 message: `Vazão acima do fim da curva em ${beyondCurve.join(', ')}: a bomba não soma carga, ela dissipa como uma resistência.`
+            });
+        }
+        if (shutoff.length > 0) {
+            this.metrics.lastDiagnostics.push({
+                code: 'pump_shutoff',
+                severity: 'warning',
+                componentTags: shutoff,
+                message: `Bomba ligada sem vazão em ${shutoff.join(', ')}: toda a potência no eixo aquece o líquido parado na carcaça.`
+            });
+        }
+        if (lowFlowHeating.length > 0) {
+            this.metrics.lastDiagnostics.push({
+                code: 'pump_low_flow_heating',
+                severity: 'warning',
+                componentTags: lowFlowHeating,
+                message: `Vazão abaixo da mínima térmica em ${lowFlowHeating.join(', ')}: o líquido aquecido pelas perdas já não teria NPSH.`
             });
         }
     }

@@ -2,6 +2,9 @@ import { clamp, ComponenteFisico, rampToTarget } from './BaseComponente.js';
 import { ComponentEventPayloads } from '../events/ComponentEventPayloads.js';
 import { DEFAULT_FLUID_DENSITY_KG_M3, EPSILON_FLOW } from '../units/HydraulicUnits.js';
 
+export const POTENCIA_SHUTOFF_FRACAO_PADRAO = 0.45;
+export const POTENCIA_SHUTOFF_FRACAO_MAX = 2;
+
 export class BombaLogica extends ComponenteFisico {
     constructor(id, tag, x, y) {
         super(id, tag, x, y);
@@ -20,6 +23,14 @@ export class BombaLogica extends ComponenteFisico {
         this.fatorCavitacaoAtual = 1;
         this.tempoRampaSegundos = 1.6;
         this.fracaoMelhorEficiencia = 0.72;
+        // Potência no eixo com a descarga fechada (Q = 0), como fração da potência no ponto de melhor
+        // eficiência (BEP). Bombas radiais ficam tipicamente abaixo da metade; 0 reproduz o modelo antigo
+        // (e o do DWSIM), em que a bomba sem vazão não consome nada.
+        this.potenciaShutoffFracao = POTENCIA_SHUTOFF_FRACAO_PADRAO;
+        // Aquecimento do líquido pelas perdas (1 − η) da bomba, só para aviso: não realimenta a temperatura.
+        this.elevacaoTemperaturaPerdasC = 0;
+        this.npshDisponivelAquecidoM = 0;
+        this.condicaoTermica = 'ok';
         // 'curva': parábola H(Q) + curva de η (padrão). 'dpFixo': ΔP e η constantes, como o DWSIM fora do modo Curves
         // (Delta P, Pressão de saída, Potência); `pressaoMaxima` passa a ser o ΔP fixo e `vazaoNominal` só a faixa do gráfico.
         this.modoCurva = 'curva';
@@ -106,7 +117,50 @@ export class BombaLogica extends ComponenteFisico {
         return this.getCurvaEficiencia(flowLps, this.getDriveAtual());
     }
 
+    // η = P_hidráulica / P_eixo, com P_eixo da curva de potência (getCurvaPotenciaEixoKw): é a parábola
+    // de η abaixo descontada das perdas de baixa vazão, então vai a 0 no shutoff e vale η máx. no BEP.
     getCurvaEficiencia(flowLps, drive = 1) {
+        const base = this.getCurvaEficienciaBase(flowLps, drive);
+        const perdaKw = this.getPerdaBaixaVazaoKw(flowLps, drive, DEFAULT_FLUID_DENSITY_KG_M3);
+        if (!(perdaKw > 0)) return base;
+        const hidraulicaKw = this.getPotenciaHidraulicaKw(flowLps, this.getCurvaPressaoBar(flowLps, drive, DEFAULT_FLUID_DENSITY_KG_M3));
+        return hidraulicaKw > 0 ? (base * hidraulicaKw) / (hidraulicaKw + (base * perdaKw)) : 0;
+    }
+
+    // Potência no BEP, no acionamento e densidade dados: P_hid(Q_BEP) / η máx.
+    getPotenciaBepKw(drive = 1, densidadeKgM3 = this.densidadeOperacaoKgM3) {
+        const qBep = this.getVazaoMelhorEficienciaLps(drive);
+        const hidraulicaKw = this.getPotenciaHidraulicaKw(qBep, this.getCurvaPressaoBar(qBep, drive, densidadeKgM3));
+        return hidraulicaKw / Math.max(0.01, this.eficienciaHidraulica);
+    }
+
+    getVazaoMelhorEficienciaLps(drive = 1) {
+        return Math.max(EPSILON_FLOW, this.getVazaoMaximaCurvaLps(drive) * this.fracaoMelhorEficiencia);
+    }
+
+    // Perdas que só existem abaixo do BEP (recirculação, atrito de disco sem vazão para levar o calor):
+    // P0·(1 − Q/Q_BEP)², com P0 = fração × P_BEP. Somem no BEP, então η máx. e o BEP não mudam.
+    // Escala com n³ e com ρ pelo próprio P_BEP. No ΔP fixo (DWSIM) não há BEP: sem esse termo.
+    getPerdaBaixaVazaoKw(flowLps, drive = 1, densidadeKgM3 = this.densidadeOperacaoKgM3) {
+        if (this.usaDeltaPFixo() || clamp(drive, 0, 1) <= 0.01) return 0;
+        const fracao = clamp(Number(this.potenciaShutoffFracao) || 0, 0, POTENCIA_SHUTOFF_FRACAO_MAX);
+        if (fracao <= 0) return 0;
+        const qBep = this.getVazaoMelhorEficienciaLps(drive);
+        const q = Math.max(0, Number(flowLps) || 0);
+        if (q >= qBep) return 0;
+        const falta = 1 - (q / qBep);
+        return fracao * this.getPotenciaBepKw(drive, densidadeKgM3) * falta * falta;
+    }
+
+    // Curva de potência no eixo (a mesma exportada para o DWSIM): P_hid/η_base + perdas de baixa vazão.
+    getCurvaPotenciaEixoKw(flowLps, drive = 1, densidadeKgM3 = this.densidadeOperacaoKgM3) {
+        const hidraulicaKw = this.getPotenciaHidraulicaKw(flowLps, this.getCurvaPressaoBar(flowLps, drive, densidadeKgM3));
+        const base = Math.max(0.01, this.getCurvaEficienciaBase(flowLps, drive));
+        return (hidraulicaKw / base) + this.getPerdaBaixaVazaoKw(flowLps, drive, densidadeKgM3);
+    }
+
+    // Parábola de η em torno do BEP (sem as perdas de baixa vazão).
+    getCurvaEficienciaBase(flowLps, drive = 1) {
         if (this.usaDeltaPFixo()) return this.eficienciaHidraulica;
         const driveClamped = clamp(drive, 0, 1);
         const qMax = Math.max(EPSILON_FLOW, this.vazaoNominal * Math.max(driveClamped, 0.05));
@@ -159,6 +213,12 @@ export class BombaLogica extends ComponenteFisico {
         const semBombeamento = drive <= 0.01 && Math.abs(this.fluxoReal) <= EPSILON_FLOW;
 
         this.eficienciaAtual = this.getEficienciaInstantanea(this.fluxoReal);
+        // Edição com a simulação pausada: sem bombeamento, ou shutoff que deixou de consumir potência
+        // (fração 0, ΔP fixo), não sobra aviso térmico do último passo.
+        if (semBombeamento || this.sucaoSemLiquido
+            || (this.condicaoTermica === 'shutoff' && !(this.getPerdaBaixaVazaoKw(0, drive) > 0))) {
+            this.limparEstadoTermico();
+        }
         this.npshRequeridoAtualM = semBombeamento
             ? this.npshRequeridoM
             : this.getCurvaNpshRequeridoM(this.fluxoReal, drive);
@@ -261,6 +321,7 @@ export class BombaLogica extends ComponenteFisico {
         this.npshCargaVelocidadeM = 0;
         this.margemNpshM = 0;
         this.fatorCavitacaoAtual = 1;
+        this.limparEstadoTermico();
         this.notify(ComponentEventPayloads.state({
             isOn: false,
             grau: this.getAcionamentoAlvo(),
@@ -286,9 +347,44 @@ export class BombaLogica extends ComponenteFisico {
         return (safeBoostBar * safeFlowLps) / 10.0;
     }
 
-    getPotenciaEixoKw(flowLps = this.fluxoReal, boostBar = this.cargaGeradaBar, efficiency = this.eficienciaAtual) {
+    // Sem `efficiency`, usa a curva de potência no acionamento atual: no shutoff a bomba ligada ainda
+    // consome P0. Com `efficiency` explícita, é só P_hid/η.
+    getPotenciaEixoKw(flowLps = this.fluxoReal, boostBar = this.cargaGeradaBar, efficiency = undefined) {
         const hydraulicKw = this.getPotenciaHidraulicaKw(flowLps, boostBar);
-        const safeEff = clamp(Number(efficiency) || this.eficienciaHidraulica, 0.05, 1.0);
-        return hydraulicKw / safeEff;
+        if (efficiency !== undefined) {
+            return hydraulicKw / clamp(Number(efficiency) || this.eficienciaHidraulica, 0.05, 1.0);
+        }
+        if (this.sucaoSemLiquido) return 0;
+        return this.getPotenciaEixoNoPontoKw(flowLps, boostBar, this.getDriveAtual());
+    }
+
+    // P_eixo num ponto (Q, ΔP efetivo, acionamento): P_hid/η_base + perdas de baixa vazão. É a mesma
+    // conta do painel e do aviso térmico do solver, inclusive com a carga reduzida pela cavitação.
+    getPotenciaEixoNoPontoKw(flowLps, boostBar, drive, densidadeKgM3 = this.densidadeOperacaoKgM3) {
+        const hydraulicKw = this.getPotenciaHidraulicaKw(flowLps, boostBar);
+        const base = clamp(this.getCurvaEficienciaBase(flowLps, drive), 0.05, 1.0);
+        return (hydraulicKw / base) + this.getPerdaBaixaVazaoKw(flowLps, drive, densidadeKgM3);
+    }
+
+    limparEstadoTermico() {
+        this.elevacaoTemperaturaPerdasC = 0;
+        this.npshDisponivelAquecidoM = 0;
+        this.condicaoTermica = 'ok';
+    }
+
+    resetEstadoHidraulico() {
+        super.resetEstadoHidraulico();
+        this.limparEstadoTermico();
+    }
+
+    // Potência perdida (vira calor no líquido): P_eixo − P_hid.
+    getPotenciaPerdasKw(flowLps = this.fluxoReal, boostBar = this.cargaGeradaBar) {
+        return Math.max(0, this.getPotenciaEixoKw(flowLps, boostBar) - this.getPotenciaHidraulicaKw(flowLps, boostBar));
+    }
+
+    // 'shutoff': ligada sem vazão (toda a potência aquece o líquido parado na carcaça);
+    // 'aquecimento': o líquido aquecido pelas perdas já não teria NPSH para o NPSHr; 'ok' no resto.
+    getCondicaoTermica() {
+        return this.condicaoTermica ?? 'ok';
     }
 }

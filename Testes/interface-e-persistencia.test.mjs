@@ -307,12 +307,14 @@ test('potência da bomba: formatação e colunas do exportador', () => {
 
     const engine = new SistemaSimulacao();
     const bomba = new BombaLogica('P-1', 'P-1', 0, 0);
-    bomba.fluxoReal = 10;
+    // No BEP (72% de 45 L/s, acionamento 100%) não há perda de baixa vazão: P_eixo = P_hid / η máx.
+    bomba.acionamentoEfetivo = 100;
+    bomba.eficienciaHidraulica = 0.5;
+    bomba.fluxoReal = 32.4;
     bomba.cargaGeradaBar = 2;
-    bomba.eficienciaAtual = 0.5;
     engine.add(bomba);
-    assert.equal(bomba.getPotenciaHidraulicaKw(), 2);
-    assert.equal(bomba.getPotenciaEixoKw(), 4);
+    assert.ok(Math.abs(bomba.getPotenciaHidraulicaKw() - 6.48) < 1e-9);
+    assert.ok(Math.abs(bomba.getPotenciaEixoKw() - 12.96) < 1e-9);
 
     const html = buildExportHtml(engine);
     assert.match(html, /Potência hidráulica da bomba \(kW\)/);

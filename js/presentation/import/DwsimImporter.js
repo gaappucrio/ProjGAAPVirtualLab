@@ -35,6 +35,7 @@ import {
 } from '../../domain/units/HydraulicUnits.js';
 import { createFluidoFromProperties } from '../../domain/components/Fluido.js';
 import { normalizarAberturaPercentual, normalizarTabelaCaracteristica } from '../../domain/components/ValvulaLogica.js';
+import { POTENCIA_SHUTOFF_FRACAO_MAX, POTENCIA_SHUTOFF_FRACAO_PADRAO } from '../../domain/components/BombaLogica.js';
 import { TIPO_TANQUE_ATMOSFERICO, TIPO_TANQUE_FECHADO } from '../../domain/components/TanqueLogico.js';
 
 // Como o tanque do DWSIM vira no GAAP: vaso fechado passante (padrão; DWSIM estacionário) ou atmosférico (DWSIM dinâmico, Tank.vb).
@@ -833,7 +834,9 @@ function pumpParameters(simEl, streamFlowM3s = null, report = NOOP_REPORT) {
             npshRequeridoM: npshFixoM,
             npshRequeridoAtualM: npshFixoM,
             tempoRampaSegundos: 1.6,
-            fracaoMelhorEficiencia: 0.72
+            fracaoMelhorEficiencia: 0.72,
+            // Sem efeito no ΔP fixo, mas gravado: snapshot sem o campo é lido como arquivo antigo (fração 0).
+            potenciaShutoffFracao: POTENCIA_SHUTOFF_FRACAO_PADRAO
         };
     }
     const pressaoMaximaBar = curve?.pressaoMaximaBar ?? Math.max(0.05, pressureIncreasePa * PA_TO_BAR);
@@ -861,7 +864,9 @@ function pumpParameters(simEl, streamFlowM3s = null, report = NOOP_REPORT) {
         npshRequeridoM,
         npshRequeridoAtualM: npshRequeridoM,
         tempoRampaSegundos: 1.6,
-        fracaoMelhorEficiencia: curve?.fracaoMelhorEficiencia ?? 0.72
+        fracaoMelhorEficiencia: curve?.fracaoMelhorEficiencia ?? 0.72,
+        // Gravado sempre: snapshot sem o campo é lido como arquivo antigo (fração 0).
+        potenciaShutoffFracao: curve?.potenciaShutoffFracao ?? POTENCIA_SHUTOFF_FRACAO_PADRAO
     };
 }
 
@@ -883,6 +888,19 @@ function readPumpCurve(curveSetEl, tag) {
         .filter((p) => Number.isFinite(p.qM3s) && Number.isFinite(p.y) && p.qM3s >= 0)
         .sort((a, b) => a.qM3s - b.qM3s);
     return { points, yUnit: queryString(curveEl, 'yunit', '').toLowerCase() };
+}
+
+// Interpolação linear nos pontos (já ordenados por vazão); fora da faixa, o ponto da ponta.
+function interpolatePumpCurvePoints(points, qM3s) {
+    if (qM3s <= points[0].qM3s) return points[0].y;
+    for (let index = 1; index < points.length; index += 1) {
+        const a = points[index - 1];
+        const b = points[index];
+        if (qM3s <= b.qM3s) {
+            return b.qM3s > a.qM3s ? a.y + ((b.y - a.y) * (qM3s - a.qM3s)) / (b.qM3s - a.qM3s) : b.y;
+        }
+    }
+    return points[points.length - 1].y;
 }
 
 // Ajusta as curvas do DWSIM ao modelo da BombaLogica por mínimos quadrados:
@@ -946,6 +964,19 @@ function pumpCurveParameters(simEl) {
         if (best.y > 0) {
             result.eficienciaMaximaPct = best.y;
             result.fracaoMelhorEficiencia = clamp(best.qM3s / vazaoMaximaM3s, 0.05, 1);
+        }
+    }
+
+    // Potência no shutoff: só quando a curva de potência começa em Q ≈ 0 (o DWSIM não extrapola).
+    // Razão entre o primeiro ponto e a potência no BEP, interpolada linearmente; a unidade se cancela.
+    const power = readPumpCurve(curveSetEl, 'CurvePower');
+    const qBepM3s = (result.fracaoMelhorEficiencia ?? 0.72) * vazaoMaximaM3s;
+    // O BEP precisa estar dentro da tabela: fora dela a interpolação devolveria a ponta, não P_BEP.
+    if (power && power.points.length >= 2 && power.points[0].qM3s <= 0.01 * vazaoMaximaM3s
+        && qBepM3s <= power.points[power.points.length - 1].qM3s) {
+        const powerAtBep = interpolatePumpCurvePoints(power.points, qBepM3s);
+        if (powerAtBep > 0 && power.points[0].y >= 0) {
+            result.potenciaShutoffFracao = clamp(power.points[0].y / powerAtBep, 0, POTENCIA_SHUTOFF_FRACAO_MAX);
         }
     }
 

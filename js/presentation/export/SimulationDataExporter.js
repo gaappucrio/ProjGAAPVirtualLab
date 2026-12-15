@@ -113,6 +113,9 @@ export const COMPONENT_COLUMNS = [
     'Pressão de descarga da bomba (bar)',
     'Potência hidráulica da bomba (kW)',
     'Potência no eixo da bomba (kW)',
+    'Potência no shutoff / potência no BEP',
+    'Delta T pelas perdas da bomba (°C)',
+    'Condição térmica da bomba',
     'Válvula aberta',
     'Abertura desejada (%)',
     'Abertura efetiva (%)',
@@ -278,6 +281,9 @@ const EXPORT_LABELS_EN = {
     'Carga gerada': 'Generated head',
     'Potência hidráulica da bomba': 'Pump hydraulic power',
     'Potência no eixo da bomba': 'Pump shaft power',
+    'Potência no shutoff / potência no BEP': 'Shutoff power / BEP power',
+    'Delta T pelas perdas da bomba': 'Delta T from pump losses',
+    'Condição térmica da bomba': 'Pump thermal condition',
     'Pressão de sucção': 'Suction pressure',
     'Pressão de descarga da bomba': 'Pump discharge pressure',
     'Válvula aberta': 'Valve open',
@@ -382,7 +388,16 @@ const EXPORT_LABELS_EN = {
     'Viscosidade do fluido': 'Fluid viscosity'
 };
 
+const PUMP_THERMAL_CONDITION_LABELS = Object.freeze({
+    ok: 'Normal',
+    shutoff: 'Shutoff (ligada sem vazão)',
+    aquecimento: 'Abaixo da vazão mínima térmica'
+});
+
 const EXPORT_VALUE_TRANSLATIONS_EN = {
+    'Shutoff (ligada sem vazão)': 'Shutoff (running with no flow)',
+    'Abaixo da vazão mínima térmica': 'Below thermal minimum flow',
+    Normal: 'Normal',
     Sim: 'Yes',
     Não: 'No',
     Ligada: 'Enabled',
@@ -421,6 +436,7 @@ const LOCALIZED_VALUE_COLUMNS = new Set([
     'Preset do fluido',
     'Bomba ligada',
     'Tipo de curva da bomba',
+    'Condição térmica da bomba',
     'Válvula aberta',
     'Set point ativo',
     'Alerta de saturação ativo',
@@ -677,6 +693,12 @@ function buildComponentRow(component, engine = null) {
         row['Pressão de descarga da bomba (bar)'] = numberValue(component.pressaoDescargaAtualBar, 5);
         row['Potência hidráulica da bomba (kW)'] = numberValue(component.getPotenciaHidraulicaKw?.(), 5);
         row['Potência no eixo da bomba (kW)'] = numberValue(component.getPotenciaEixoKw?.(), 5);
+        row['Potência no shutoff / potência no BEP'] = component.usaDeltaPFixo?.() ? '' : numberValue(component.potenciaShutoffFracao, 5);
+        // No shutoff o ΔT não é finito (vazão zero): a coluna fica vazia e a condição explica.
+        row['Delta T pelas perdas da bomba (°C)'] = component.getCondicaoTermica?.() === 'shutoff'
+            ? ''
+            : numberValue(component.elevacaoTemperaturaPerdasC, 5);
+        row['Condição térmica da bomba'] = PUMP_THERMAL_CONDITION_LABELS[component.getCondicaoTermica?.() ?? 'ok'] ?? 'Normal';
     }
 
     if (component instanceof ValvulaLogica) {

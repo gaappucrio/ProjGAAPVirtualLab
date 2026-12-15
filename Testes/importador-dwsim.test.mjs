@@ -1083,3 +1083,37 @@ test('válvula DataTable: tabela vazia ou inválida cai na linear com aviso', ()
         assert.ok(avisos.some((a) => /sem pontos válidos/.test(a)), `${caso}: ${avisos}`);
     }
 });
+
+test('bomba: potência no shutoff vem da curva de potência do DWSIM (ida e volta pelo exportador)', () => {
+    const original = new BombaLogica('P-sh', 'P-sh', 0, 0);
+    original.potenciaShutoffFracao = 0.35;
+    const dados = buildPumpDwsimJsonData(null, original);
+    const curva = (tag, c) => `<${tag}><X>${c.X.map((q) => `<Item>${q}</Item>`).join('')}</X>`
+        + `<Y>${c.Y.map((y) => `<Item>${y}</Item>`).join('')}</Y><Enabled>true</Enabled>`
+        + `<yunit>${c.yunit}</yunit><xunit>${c.xunit}</xunit></${tag}>`;
+    const planta = (curvas) => importarXml(documento([
+        grafico('F', 'MaterialStream', { saidas: [['B']] }),
+        grafico('B', 'Pump', { entradas: [['F']], saidas: [['D']] }),
+        grafico('D', 'MaterialStream', { entradas: [['B']] })
+    ], [
+        corrente('F'),
+        simulacao('B', 'DWSIM.UnitOperations.UnitOperations.Pump', `<PumpCurveSet>${curvas}</PumpCurveSet><CalcMode>Curves</CalcMode>`),
+        corrente('D')
+    ]));
+    const comPotencia = componentePorTag(planta(curva('CurveHead', dados.CurveHead) + curva('CurveEfficiency', dados.CurveEfficiency)
+        + curva('CurvePower', dados.CurvePower)).workspace, 'B');
+    approx(comPotencia.potenciaShutoffFracao, 0.35, 2e-3, 'fração lida da curva de potência');
+    const semPotencia = componentePorTag(planta(curva('CurveHead', dados.CurveHead)).workspace, 'B');
+    assert.equal(semPotencia.potenciaShutoffFracao, 0.45, 'sem curva de potência grava o padrão (não é arquivo antigo)');
+    const dpFixo = componentePorTag(importarXml(documento([
+        grafico('F', 'MaterialStream', { saidas: [['B']] }),
+        grafico('B', 'Pump', { entradas: [['F']], saidas: [['D']] }),
+        grafico('D', 'MaterialStream', { entradas: [['B']] })
+    ], [
+        corrente('F', { vazaoM3s: 0.004 }),
+        simulacao('B', 'DWSIM.UnitOperations.UnitOperations.Pump', '<CalcMode>Delta_P</CalcMode><PressureIncrease>300000</PressureIncrease><Efficiency>70</Efficiency>'),
+        corrente('D')
+    ])).workspace, 'B');
+    assert.equal(dpFixo.modoCurva, 'dpFixo');
+    assert.equal(dpFixo.potenciaShutoffFracao, 0.45, 'modo fora de Curves também grava a fração (troca para curva fica com o padrão)');
+});

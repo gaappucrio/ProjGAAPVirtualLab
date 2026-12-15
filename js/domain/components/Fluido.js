@@ -442,7 +442,7 @@ function waterSaturationPressureBar(Tk) {
  * 4. Glicol (solução aquosa): lei de Raoult sobre a água, Pvap(T) = Pvap,ref · Psat(T) / Psat(Tref).
  * 5. Outros fluidos: Equação de Clausius-Clapeyron integrada com -ΔHvap/R ≈ -4000 K (padrão Trouton).
  */
-function calculateVaporPressureAtTemp(fluido, T) {
+export function calculateVaporPressureAtTemp(fluido, T) {
     // Obtém a composição da mistura ou cria um componente único para fluidos puros
     const composition = fluido.composicao || { [fluido.nome || DEFAULT_FLUID_NAME]: 1 };
     let vaporPressureSum = 0;

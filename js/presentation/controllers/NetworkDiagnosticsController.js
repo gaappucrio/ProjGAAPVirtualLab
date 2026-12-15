@@ -8,6 +8,8 @@ const SOLVER_DIAGNOSTIC_MESSAGES = Object.freeze({
     global_not_converged: () => 'Solver hidráulico não convergiu neste passo: a última estimativa foi mantida.',
     global_status_not_settled: () => 'Solver hidráulico: retenções e tetos de vazão não assentaram; o resultado é aproximado.',
     pump_beyond_curve: (tags) => `Bomba além do fim da curva${tags}: ela não soma carga, dissipa como uma resistência.`,
+    pump_shutoff: (tags) => `Bomba ligada sem vazão${tags}: toda a potência no eixo aquece o líquido parado na carcaça.`,
+    pump_low_flow_heating: (tags) => `Vazão abaixo da mínima térmica${tags}: o líquido aquecido pelas perdas da bomba já não teria NPSH suficiente.`,
     global_below_vapor_pressure: (tags) => `Pressão abaixo da pressão de vapor${tags}: haveria cavitação ou separação de coluna.`
 });
 
