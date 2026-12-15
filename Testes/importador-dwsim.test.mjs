@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import zlib from 'node:zlib';
 
 import {
     DWSIM_TANK_MODEL,
@@ -960,4 +961,88 @@ test('controller: os textos do popup existem em PT e EN', async () => {
     }
     assert.equal(lidos.pt[0], 'Como importar os tanques?');
     assert.equal(lidos.en[0], 'How should the tanks be imported?');
+});
+
+// ZIP gravado em streaming (bit 3): o local header traz CRC e tamanhos zerados e o tamanho real só vem
+// no data descriptor depois dos dados e no diretório central. Um .txt antes do XML e um comentário no
+// fim do arquivo obrigam o leitor a usar o diretório central.
+function zipEmStreaming(arquivos, comentario = '') {
+    const locais = [];
+    const centrais = [];
+    let offset = 0;
+    arquivos.forEach(({ nome, conteudo }) => {
+        const nomeBytes = Buffer.from(nome, 'utf8');
+        const dados = zlib.deflateRawSync(Buffer.from(conteudo, 'utf8'));
+        const tamanho = Buffer.byteLength(conteudo, 'utf8');
+        const local = Buffer.alloc(30);
+        local.writeUInt32LE(0x04034b50, 0);
+        local.writeUInt16LE(20, 4);
+        local.writeUInt16LE(0x0008, 6); // bit 3: tamanhos no data descriptor
+        local.writeUInt16LE(8, 8);
+        local.writeUInt16LE(nomeBytes.length, 26);
+        const descritor = Buffer.alloc(16);
+        descritor.writeUInt32LE(0x08074b50, 0);
+        descritor.writeUInt32LE(zlib.crc32 ? zlib.crc32(Buffer.from(conteudo, 'utf8')) : 0, 4);
+        descritor.writeUInt32LE(dados.length, 8);
+        descritor.writeUInt32LE(tamanho, 12);
+        const central = Buffer.alloc(46);
+        central.writeUInt32LE(0x02014b50, 0);
+        central.writeUInt16LE(20, 4);
+        central.writeUInt16LE(20, 6);
+        central.writeUInt16LE(0x0008, 8);
+        central.writeUInt16LE(8, 10);
+        descritor.copy(central, 16, 4, 16); // CRC, tamanho comprimido e original
+        central.writeUInt16LE(nomeBytes.length, 28);
+        central.writeUInt32LE(offset, 42);
+        const bloco = Buffer.concat([local, nomeBytes, dados, descritor]);
+        locais.push(bloco);
+        centrais.push(Buffer.concat([central, nomeBytes]));
+        offset += bloco.length;
+    });
+    const diretorio = Buffer.concat(centrais);
+    const comentarioBytes = Buffer.from(comentario, 'utf8');
+    const fim = Buffer.alloc(22);
+    fim.writeUInt32LE(0x06054b50, 0);
+    fim.writeUInt16LE(arquivos.length, 8);
+    fim.writeUInt16LE(arquivos.length, 10);
+    fim.writeUInt32LE(diretorio.length, 12);
+    fim.writeUInt32LE(offset, 16);
+    fim.writeUInt16LE(comentarioBytes.length, 20);
+    return Buffer.concat([...locais, diretorio, fim, comentarioBytes]);
+}
+
+test('leitor ZIP: .dwxmz gravado em streaming (data descriptor) é lido pelo diretório central', async () => {
+    const xmlEsperado = '<?xml version="1.0"?><DWSIM_Simulation_Data><Teste>ok</Teste></DWSIM_Simulation_Data>';
+    const zip = zipEmStreaming([
+        { nome: 'leia-me.txt', conteudo: 'arquivo antes do XML' },
+        { nome: 'simulacao.xml', conteudo: xmlEsperado }
+    ], 'comentario no fim do zip');
+    const xml = await readDwsimFile({
+        arrayBuffer: async () => zip.buffer.slice(zip.byteOffset, zip.byteOffset + zip.byteLength)
+    });
+    assert.equal(xml, xmlEsperado);
+});
+
+function comoArquivo(buffer) {
+    return { arrayBuffer: async () => buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength) };
+}
+
+test('leitor ZIP: assinatura do fim do diretório dentro do comentário não engana a busca', async () => {
+    const xmlEsperado = '<?xml version="1.0"?><DWSIM_Simulation_Data/>';
+    const zip = zipEmStreaming([
+        { nome: 'leia-me.txt', conteudo: 'antes' },
+        { nome: 'simulacao.xml', conteudo: xmlEsperado }
+    ], `abcPK\x05\x06${'x'.repeat(20)}`);
+    assert.equal(await readDwsimFile(comoArquivo(zip)), xmlEsperado);
+});
+
+test('leitor ZIP: arquivo truncado e ZIP64 dão erro com mensagem, sem RangeError', async () => {
+    const zip = zipEmStreaming([{ nome: 'simulacao.xml', conteudo: '<a/>' }]);
+    // Corta no meio do primeiro nome: sem diretório central, sobra um local header com nome truncado.
+    await assert.rejects(readDwsimFile(comoArquivo(zip.subarray(0, 33))), /Nenhum arquivo XML/);
+
+    const zip64 = Buffer.from(zip);
+    const inicioCentral = zip64.readUInt32LE(zip64.length - 6);
+    zip64.writeUInt32LE(0xffffffff, inicioCentral + 20); // tamanho comprimido no extra field ZIP64
+    await assert.rejects(readDwsimFile(comoArquivo(zip64)), /ZIP64/);
 });

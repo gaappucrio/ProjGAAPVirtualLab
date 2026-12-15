@@ -190,7 +190,7 @@ export async function readDwsimFile(file) {
     let isZip = false;
     if (view.byteLength >= 4) {
         const signature = view.getUint32(0, true);
-        isZip = signature === 0x04034b50;
+        isZip = signature === ZIP_LOCAL_HEADER_SIGNATURE;
     }
 
     if (isZip) {
@@ -200,46 +200,120 @@ export async function readDwsimFile(file) {
     return new TextDecoder('utf-8').decode(new Uint8Array(buffer));
 }
 
+const ZIP_LOCAL_HEADER_SIGNATURE = 0x04034b50;
+const ZIP_CENTRAL_HEADER_SIGNATURE = 0x02014b50;
+const ZIP_END_OF_CENTRAL_DIR_SIGNATURE = 0x06054b50;
+const ZIP_END_OF_CENTRAL_DIR_MIN_SIZE = 22;
+const ZIP_MAX_COMMENT_LENGTH = 0xffff;
+const ZIP64_NOT_SUPPORTED_MESSAGE = 'Arquivo .dwxmz em formato ZIP64 não é suportado.';
+
 /**
- * Percorre os local file headers de um ZIP e devolve o conteúdo do primeiro .xml encontrado.
+ * Devolve o conteúdo do primeiro .xml de um ZIP.
+ * Lê as entradas pelo diretório central, que sempre traz os tamanhos certos: um ZIP gravado em
+ * streaming (bit 3, data descriptor) deixa tamanho 0 no local header e só grava o tamanho depois
+ * dos dados. Sem diretório central legível, cai na varredura dos local headers.
  * Suporta armazenamento (method=0) e DEFLATE (method=8) via DecompressionStream.
  */
 async function extractXmlFromZip(buffer) {
+    const entries = readZipCentralDirectory(buffer) ?? readZipLocalHeaders(buffer);
+    const entry = entries.find((item) => item.filename.toLowerCase().endsWith('.xml'));
+    if (!entry) throw new Error('Nenhum arquivo XML encontrado dentro do .dwxmz.');
+
     const view = new DataView(buffer);
-    let offset = 0;
+    const offset = entry.localHeaderOffset;
+    if (offset + 30 > view.byteLength || view.getUint32(offset, true) !== ZIP_LOCAL_HEADER_SIGNATURE) {
+        throw new Error('Arquivo .dwxmz corrompido: cabeçalho local do XML não encontrado.');
+    }
+    // O extra field do local header pode ter tamanho diferente do da entrada central.
+    const dataStart = offset + 30 + view.getUint16(offset + 26, true) + view.getUint16(offset + 28, true);
+    if (dataStart + entry.compressedSize > view.byteLength) {
+        throw new Error('Arquivo .dwxmz corrompido: dados do XML truncados.');
+    }
+    const compressedData = new Uint8Array(buffer, dataStart, entry.compressedSize);
+
+    let bytes;
+    if (entry.compressionMethod === 0) {
+        bytes = compressedData;
+    } else if (entry.compressionMethod === 8) {
+        bytes = await decompressDeflateRaw(compressedData);
+    } else {
+        throw new Error(`Método de compressão não suportado: ${entry.compressionMethod}`);
+    }
+    return new TextDecoder('utf-8').decode(bytes);
+}
+
+function readZipCentralDirectory(buffer) {
+    const view = new DataView(buffer);
     const decoder = new TextDecoder('utf-8');
+    const lastStart = view.byteLength - ZIP_END_OF_CENTRAL_DIR_MIN_SIZE;
+    const firstStart = Math.max(0, lastStart - ZIP_MAX_COMMENT_LENGTH);
+
+    // O EOCD verdadeiro termina exatamente no fim do arquivo: o tamanho do comentário (+20) fecha a
+    // conta. Isso descarta os bytes PK\x05\x06 que aparecem por acaso dentro do comentário.
+    let eocd = -1;
+    for (let offset = lastStart; offset >= firstStart; offset -= 1) {
+        if (view.getUint32(offset, true) === ZIP_END_OF_CENTRAL_DIR_SIGNATURE
+            && view.getUint16(offset + 20, true) === lastStart - offset) {
+            eocd = offset;
+            break;
+        }
+    }
+    if (eocd < 0) return null;
+
+    const entryCount = view.getUint16(eocd + 10, true);
+    const directoryOffset = view.getUint32(eocd + 16, true);
+    if (view.getUint16(eocd + 8, true) === 0xffff || entryCount === 0xffff
+        || view.getUint32(eocd + 12, true) === 0xffffffff || directoryOffset === 0xffffffff) {
+        throw new Error(ZIP64_NOT_SUPPORTED_MESSAGE);
+    }
+
+    const entries = [];
+    let offset = directoryOffset;
+    for (let index = 0; index < entryCount; index += 1) {
+        if (offset + 46 > view.byteLength || view.getUint32(offset, true) !== ZIP_CENTRAL_HEADER_SIGNATURE) return null;
+        const filenameLength = view.getUint16(offset + 28, true);
+        const extraFieldLength = view.getUint16(offset + 30, true);
+        const commentLength = view.getUint16(offset + 32, true);
+        if (offset + 46 + filenameLength + extraFieldLength + commentLength > view.byteLength) return null;
+        const compressedSize = view.getUint32(offset + 20, true);
+        const localHeaderOffset = view.getUint32(offset + 42, true);
+        // ZIP64 por entrada: o valor real de 64 bits fica no extra field 0x0001.
+        if (compressedSize === 0xffffffff || localHeaderOffset === 0xffffffff) {
+            throw new Error(ZIP64_NOT_SUPPORTED_MESSAGE);
+        }
+        entries.push({
+            compressionMethod: view.getUint16(offset + 10, true),
+            compressedSize,
+            localHeaderOffset,
+            filename: decoder.decode(new Uint8Array(buffer, offset + 46, filenameLength))
+        });
+        offset += 46 + filenameLength + extraFieldLength + commentLength;
+    }
+    return entries;
+}
+
+// Reserva para ZIP sem diretório central: só funciona com o tamanho gravado no local header.
+function readZipLocalHeaders(buffer) {
+    const view = new DataView(buffer);
+    const decoder = new TextDecoder('utf-8');
+    const entries = [];
+    let offset = 0;
 
     while (offset + 30 <= view.byteLength) {
-        const signature = view.getUint32(offset, true);
-        if (signature !== 0x04034b50) break; // Não é mais um local file header
-
-        const compressionMethod = view.getUint16(offset + 8, true);
+        if (view.getUint32(offset, true) !== ZIP_LOCAL_HEADER_SIGNATURE) break;
         const compressedSize = view.getUint32(offset + 18, true);
         const filenameLength = view.getUint16(offset + 26, true);
         const extraFieldLength = view.getUint16(offset + 28, true);
-
-        const filenameStart = offset + 30;
-        const filename = decoder.decode(new Uint8Array(buffer, filenameStart, filenameLength));
-
-        const dataStart = filenameStart + filenameLength + extraFieldLength;
-        const compressedData = new Uint8Array(buffer, dataStart, compressedSize);
-
-        if (filename.toLowerCase().endsWith('.xml')) {
-            let bytes;
-            if (compressionMethod === 0) {
-                bytes = compressedData;
-            } else if (compressionMethod === 8) {
-                bytes = await decompressDeflateRaw(compressedData);
-            } else {
-                throw new Error(`Método de compressão não suportado: ${compressionMethod}`);
-            }
-            return decoder.decode(bytes);
-        }
-
-        offset = dataStart + compressedSize;
+        if (offset + 30 + filenameLength > view.byteLength) break;
+        entries.push({
+            compressionMethod: view.getUint16(offset + 8, true),
+            compressedSize,
+            localHeaderOffset: offset,
+            filename: decoder.decode(new Uint8Array(buffer, offset + 30, filenameLength))
+        });
+        offset += 30 + filenameLength + extraFieldLength + compressedSize;
     }
-
-    throw new Error('Nenhum arquivo XML encontrado dentro do .dwxmz.');
+    return entries;
 }
 
 async function decompressDeflateRaw(compressedData) {

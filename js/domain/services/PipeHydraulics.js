@@ -14,7 +14,6 @@ import {
     areaFromDiameter,
     lpsToM3s
 } from '../units/HydraulicUnits.js';
-import { clamp } from '../components/BaseComponente.js';
 
 function finiteNumber(value) {
     const numericValue = Number(value);
@@ -184,24 +183,6 @@ export function getPipeHydraulics(conn, geometry, areaM2, flowLps, density, visc
         regime: classifyFlowRegime(reynolds),
         distributedLossCoeff: frictionFactor * (lengthM / Math.max(conn.diameterM, 0.001))
     };
-}
-
-/**
- * Calcula o tempo de resposta hidráulica da conexão.
- */
-export function getConnectionResponseTimeS(conn, geometry, fluidoOperante) {
-    ensureConnectionProperties(conn);
-    const lengthM = nonNegativeNumber(
-        geometry?.lengthM,
-        conn.comprimentoM
-    );
-    const density = positiveNumber(fluidoOperante?.densidade, 997);
-    const viscosityPaS = positiveNumber(fluidoOperante?.viscosidadeDinamicaPaS, DEFAULT_FLUID_VISCOSITY_PA_S);
-    const lineVolumeL = lengthM * conn.areaM2 * 1000;
-    const densityFactor = clamp(density / 997, 0.55, 1.8);
-    const viscosityFactor = clamp(viscosityPaS / DEFAULT_FLUID_VISCOSITY_PA_S, 0.5, 8);
-    const baseTimeS = 0.08 + (lengthM * 0.035) + (lineVolumeL * 0.018 * densityFactor);
-    return clamp(baseTimeS * Math.pow(viscosityFactor, 0.12), 0.05, 2.8);
 }
 
 /**

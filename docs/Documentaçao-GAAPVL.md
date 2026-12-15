@@ -1106,7 +1106,7 @@ A seguir, a lista completa de módulos e símbolos exportados.
 - `js/VirtualLabRuntime.js`: setupVirtualLabRuntime
 - `js/application/config/FluidPresets.js`: FLUID_PRESETS
 - `js/application/engine/HydraulicNetworkContext.js`: HydraulicNetworkContext
-- `js/application/engine/SimulationEngine.js`: ComponenteFisico, ENGINE, EPSILON_FLOW, FLUID_PRESETS, MAX_NETWORK_FLOW_LPS, Observable, SistemaSimulacao, clamp, flowFromBernoulli, pressureFromHeadBar, pressureLossFromFlow, setComponentVisualCleanupHooks, setComponentVisualPositionResolver, setConnectionVisualUpdater, setPortStateUpdater, smoothFirstOrder
+- `js/application/engine/SimulationEngine.js`: ComponenteFisico, ENGINE, EPSILON_FLOW, FLUID_PRESETS, MAX_NETWORK_FLOW_LPS, Observable, SistemaSimulacao, clamp, pressureFromHeadBar, pressureLossFromFlow, setComponentVisualCleanupHooks, setComponentVisualPositionResolver, setConnectionVisualUpdater, setPortStateUpdater
 - `js/application/engine/SimulationTickPipeline.js`: SimulationTickPipeline
 - `js/application/engine/SteadyStateMonitor.js`: STEADY_STATE_FLOW_RATE_TOLERANCE_LPS_PER_S, STEADY_STATE_HOLD_TIME_S, STEADY_STATE_TEMPERATURE_RATE_TOLERANCE_C_PER_S, STEADY_STATE_VOLUME_RATE_TOLERANCE_LPS, SteadyStateMonitor
 - `js/application/events/EventPayloads.js`: ComponentEventPayloads, EngineEventPayloads
@@ -1119,7 +1119,7 @@ A seguir, a lista completa de módulos e símbolos exportados.
 - `js/application/stores/SimulationConfigStore.js`: SimulationConfigStore
 - `js/application/stores/TopologyGraph.js`: TopologyGraph
 - `js/application/stores/TransientConnectionStore.js`: TransientConnectionStore
-- `js/domain/components/BaseComponente.js`: ComponenteFisico, Observable, clamp, flowFromBernoulli, pressureLossFromFlow, rampToTarget, smoothFirstOrder
+- `js/domain/components/BaseComponente.js`: ComponenteFisico, Observable, clamp, pressureLossFromFlow, rampToTarget
 - `js/domain/components/BombaLogica.js`: BombaLogica
 - `js/domain/components/DrenoLogico.js`: DrenoLogico
 - `js/domain/components/Fluido.js`: cloneFluido, createFluidoFromProperties, mixFluidos, updateFluidoProperties
@@ -1135,7 +1135,7 @@ A seguir, a lista completa de módulos e símbolos exportados.
 - `js/domain/services/HydraulicBranchModel.js`: HydraulicBranchModel
 - `js/domain/services/HydraulicNetworkAnalyzer.js`: analyzeHydraulicNetwork
 - `js/domain/services/LevelController.js`: DEFAULT_LEVEL_CONTROLLER_CONFIG, calculateLevelControl, calculatePidLevelControl, createLevelControllerState, resetLevelControllerState
-- `js/domain/services/PipeHydraulics.js`: classifyFlowRegime, darcyFrictionFactor, diameterFromFlowVelocity, diameterFromM3sVelocity, ensureConnectionDesignFlowLps, ensureConnectionProperties, getConnectionResponseTimeS, getCurrentDesignFlowCandidateLps, getPipeHydraulics, getSuggestedDiameterForConnection, reynoldsFromFlow
+- `js/domain/services/PipeHydraulics.js`: classifyFlowRegime, darcyFrictionFactor, diameterFromFlowVelocity, diameterFromM3sVelocity, ensureConnectionDesignFlowLps, ensureConnectionProperties, getCurrentDesignFlowCandidateLps, getPipeHydraulics, getSuggestedDiameterForConnection, reynoldsFromFlow
 - `js/domain/services/ResidenceTime.js`: calculateConnectionResidenceTimeS, calculateResidenceTimeS, calculateTankResidenceTimeS, getTankResidenceFlowBasis
 - `js/domain/services/ValveSizingDiagnostics.js`: aplicarAjusteDimensionamentoValvula, diagnosticarDimensionamentoValvula
 - `js/domain/units/HydraulicUnits.js`: BAR_TO_PA, DEFAULT_ATMOSPHERIC_PRESSURE_BAR, DEFAULT_DESIGN_VELOCITY_MPS, DEFAULT_ENTRY_LOSS, DEFAULT_FLUID_DENSITY_KG_M3, DEFAULT_FLUID_SPECIFIC_HEAT_JKGK, DEFAULT_FLUID_VAPOR_PRESSURE_BAR, DEFAULT_FLUID_VISCOSITY_PA_S, DEFAULT_PIPE_DIAMETER_M, DEFAULT_PIPE_EXTRA_LENGTH_M, DEFAULT_PIPE_FRICTION, DEFAULT_PIPE_MINOR_LOSS, DEFAULT_PIPE_ROUGHNESS_MM, DEFAULT_PIPE_SCHEMATIC_LENGTH_M, DEFAULT_SOURCE_MAX_FLOW_LPS, DEFAULT_SOURCE_PRESSURE_BAR, EPSILON_FLOW, GRAVITY, MAX_NETWORK_FLOW_LPS, areaFromDiameter, lpsToM3s, m3sToLps, pressureFromHeadBar

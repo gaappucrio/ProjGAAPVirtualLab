@@ -3,16 +3,13 @@ import {
     DEFAULT_PIPE_DIAMETER_M,
     EPSILON_FLOW,
     areaFromDiameter,
-    lpsToM3s,
-    m3sToLps
+    lpsToM3s
 } from '../units/HydraulicUnits.js';
 import { ComponentEventPayloads } from '../events/ComponentEventPayloads.js';
 import { mergeSimulationContext } from '../context/SimulationContext.js';
 import { mixFluidos } from './Fluido.js';
 
 export const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
-
-const MIN_SOLVER_LOSS_COEFF = 0.1;
 
 const positiveDensity = (density) => {
     const numericDensity = Number(density);
@@ -22,15 +19,6 @@ const positiveDensity = (density) => {
 const nonNegativeLossCoeff = (lossCoeff) => {
     const numericLossCoeff = Number(lossCoeff);
     return Number.isFinite(numericLossCoeff) ? Math.max(0, numericLossCoeff) : 0;
-};
-
-const solverLossCoeff = (lossCoeff) => Math.max(MIN_SOLVER_LOSS_COEFF, nonNegativeLossCoeff(lossCoeff));
-
-export const smoothFirstOrder = (current, target, dt, timeConstantS) => {
-    if (dt <= 0) return current;
-    if (!Number.isFinite(timeConstantS) || timeConstantS <= 0.001) return target;
-    const alpha = 1 - Math.exp(-dt / timeConstantS);
-    return current + ((target - current) * alpha);
 };
 
 export const rampToTarget = (current, target, dt, fullScaleTimeS, fullScaleRange = 100) => {
@@ -44,13 +32,6 @@ export const rampToTarget = (current, target, dt, fullScaleTimeS, fullScaleRange
     if (Math.abs(delta) <= maxDelta) return target;
     return current + (Math.sign(delta) * maxDelta);
 };
-
-export function flowFromBernoulli(deltaPBar, areaM2, density, lossCoeff) {
-    const safeDensity = positiveDensity(density);
-    if (deltaPBar <= 0 || areaM2 <= 0 || !safeDensity) return 0;
-    const velocity = Math.sqrt((2 * deltaPBar * BAR_TO_PA) / (safeDensity * solverLossCoeff(lossCoeff)));
-    return m3sToLps(areaM2 * velocity);
-}
 
 export function pressureLossFromFlow(flowLps, areaM2, density, lossCoeff) {
     const safeDensity = positiveDensity(density);

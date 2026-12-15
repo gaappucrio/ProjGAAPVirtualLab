@@ -20,14 +20,13 @@ import {
     cvToKv,
     kvToCv
 } from '../js/domain/components/ValvulaLogica.js';
-import { pressureLossFromFlow, smoothFirstOrder } from '../js/domain/components/BaseComponente.js';
+import { pressureLossFromFlow } from '../js/domain/components/BaseComponente.js';
 import { ConnectionModel } from '../js/domain/models/ConnectionModel.js';
 import {
     darcyFrictionFactor,
     diameterFromFlowVelocity,
     diameterFromM3sVelocity,
     ensureConnectionProperties,
-    getConnectionResponseTimeS,
     getCurrentDesignFlowCandidateLps,
     getPipeHydraulics,
     getSuggestedDiameterForConnection
@@ -317,7 +316,6 @@ test('fator de Darcy segue o DWSIM na transicao e o Colebrook no turbulento', ()
 test('calculos hidraulicos toleram fluido e geometria ausentes sem NaN', () => {
     const conexao = ensureConnectionProperties(new ConnectionModel({ sourceId: 'A', targetId: 'B' }));
     const hidraulica = getPipeHydraulics(conexao, null, conexao.areaM2, 1, undefined, undefined);
-    const tempoResposta = getConnectionResponseTimeS(conexao, null, null);
     const tanque = new TanqueLogico('T-robust', 'T-robust', 0, 0);
 
     tanque.capacidadeMaxima = 1000;
@@ -325,7 +323,6 @@ test('calculos hidraulicos toleram fluido e geometria ausentes sem NaN', () => {
 
     assert.ok(Number.isFinite(hidraulica.distributedLossCoeff), 'Coeficiente distribuido deve ficar finito sem geometria');
     assert.ok(Number.isFinite(hidraulica.reynolds), 'Reynolds deve ficar finito sem fluido explicito');
-    assert.ok(Number.isFinite(tempoResposta), 'Tempo de resposta deve ficar finito sem fluido/geometria');
     assert.ok(Number.isFinite(tanque.getPressaoBocalSaidaBar()), 'Pressao do tanque deve ficar finita sem fluido explicito');
     assert.equal(pressureFromHeadBar(1, undefined), 0, 'Pressao por altura invalida deve ser zerada, nao NaN');
 });
@@ -638,11 +635,6 @@ test('tempo de curso e rampa aceitam zero e respeitam a escala configurada', () 
     bomba.tempoRampaSegundos = 0;
     bomba.atualizarDinamica(0.2);
     approx(bomba.acionamentoEfetivo, 100, 1e-9, 'Tempo de rampa zero da bomba');
-});
-
-test('dinamica transitoria nao avanca quando o passo de tempo e zero', () => {
-    approx(smoothFirstOrder(2, 10, 0, 1), 2, 1e-12, 'Suavizacao de primeira ordem deve preservar estado em dt zero');
-    approx(smoothFirstOrder(2, 10, -0.1, 1), 2, 1e-12, 'Suavizacao de primeira ordem deve ignorar dt negativo');
 });
 
 test('característica da válvula altera capacidade hidráulica na mesma abertura', () => {
