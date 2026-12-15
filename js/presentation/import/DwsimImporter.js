@@ -34,7 +34,7 @@ import {
     GRAVITY
 } from '../../domain/units/HydraulicUnits.js';
 import { createFluidoFromProperties } from '../../domain/components/Fluido.js';
-import { normalizarAberturaPercentual } from '../../domain/components/ValvulaLogica.js';
+import { normalizarAberturaPercentual, normalizarTabelaCaracteristica } from '../../domain/components/ValvulaLogica.js';
 import { TIPO_TANQUE_ATMOSFERICO, TIPO_TANQUE_FECHADO } from '../../domain/components/TanqueLogico.js';
 
 // Como o tanque do DWSIM vira no GAAP: vaso fechado passante (padrão; DWSIM estacionário) ou atmosférico (DWSIM dinâmico, Tank.vb).
@@ -983,7 +983,17 @@ function valveParameters(simEl, report = NOOP_REPORT) {
     // Sem a relação abertura/Kv habilitada, o DWSIM usa o coeficiente cheio em qualquer abertura.
     // Padrões do Valve.vb quando a tag falta: EnableOpeningKvRelationship = False e CharacteristicParameter = 50.
     const relationshipEnabled = queryString(simEl, 'EnableOpeningKvRelationship', 'false').toLowerCase() !== 'false';
-    const tipoCaracteristica = relationshipEnabled ? mapValveCharacteristic(characteristic, expression, report) : 'linear';
+    let tipoCaracteristica = relationshipEnabled ? mapValveCharacteristic(characteristic, expression, report) : 'linear';
+    let tabelaCaracteristica = null;
+    if (tipoCaracteristica === 'table') {
+        tabelaCaracteristica = readValveCharacteristicTable(simEl);
+        if (tabelaCaracteristica) {
+            report.warn('característica por tabela (DataTable): o GAAP usa a coluna Kv/Kvmáx da tabela, mas o DWSIM a ignora (bug no Valve.vb) e calcula como linear; a vazão nesta válvula vai diferir da do DWSIM.');
+        } else {
+            report.warn('característica por tabela (DataTable) sem pontos válidos (mínimo 2, de 0 a 100%, sem abertura repetida); importada como linear.');
+            tipoCaracteristica = 'linear';
+        }
+    }
     const grauAbertura = relationshipEnabled ? normalizarAberturaPercentual(openingPct) : 100;
     // Na igual porcentagem o DWSIM usa <CharacteristicParameter> como rangeabilidade.
     const characteristicParameter = queryNumeric(simEl, 'CharacteristicParameter', 50);
@@ -1005,6 +1015,7 @@ function valveParameters(simEl, report = NOOP_REPORT) {
         considerarPerdaEstrangulamento: false,
         perfilCaracteristica: 'custom',
         tipoCaracteristica,
+        ...(tabelaCaracteristica ? { tabelaCaracteristica } : {}),
         rangeabilidade,
         tempoCursoSegundos: 6.0,
         atrasoAtuadorS
@@ -1027,15 +1038,26 @@ function mapValveCharacteristic(dwsimCharacteristic, expression = '1.0*OP', repo
     if (normalized === 'userdefined') {
         const compact = String(expression || '').toLowerCase().replace(/\s+/g, '');
         if (DWSIM_LINEAR_VALVE_EXPRESSION.test(compact)) return 'linear';
-        report.warn(`característica definida pelo usuário "${String(expression).trim()}" não é linear; importada como linear (o GAAP só tem linear, igual porcentagem e abertura rápida).`);
+        report.warn(`característica definida pelo usuário "${String(expression).trim()}" não é linear; importada como linear (o GAAP tem linear, igual porcentagem, abertura rápida e tabela, mas não lê expressões).`);
         return 'linear';
     }
-    if (normalized === 'datatable') {
-        report.warn('característica por tabela (DataTable) não suportada ainda; importada como linear.');
-        return 'linear';
-    }
+    if (normalized === 'datatable') return 'table';
     report.warn(`característica de válvula "${dwsimCharacteristic}" desconhecida; importada como linear.`);
     return 'linear';
+}
+
+// <OpeningKvRelDataTableX>/<…Y> do Valve.vb: listas de <Item> (XMLSerializer, cultura invariante), com a
+// abertura (%) em X e Kv/Kvmáx (%) em Y, como nas colunas do editor do DWSIM.
+function readValveCharacteristicTable(simEl) {
+    const lerLista = (tag) => {
+        const el = simEl?.querySelector?.(`:scope > ${tag}`);
+        if (!el) return [];
+        return [...el.children].map((item) => Number(String(item.textContent || '').trim()));
+    };
+    const aberturas = lerLista('OpeningKvRelDataTableX');
+    const coeficientes = lerLista('OpeningKvRelDataTableY');
+    if (aberturas.length !== coeficientes.length) return null;
+    return normalizarTabelaCaracteristica(aberturas.map((abertura, i) => [abertura, coeficientes[i]]));
 }
 
 // Heurística antiga do setpoint, usada só quando a unidade da propriedade controlada pelo PID não é

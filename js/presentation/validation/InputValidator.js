@@ -5,6 +5,7 @@
 
 import { translateLiteral } from '../i18n/LanguageManager.js';
 import { DEFAULT_ATMOSPHERIC_PRESSURE_BAR } from '../../domain/units/HydraulicUnits.js';
+import { normalizarTabelaCaracteristica } from '../../domain/components/ValvulaLogica.js';
 import { getUnitSymbol, toDisplayValue } from '../units/DisplayUnits.js';
 import { VALIDATION_LIMITS } from './ValidationLimits.js';
 
@@ -40,6 +41,23 @@ export function formatValidationLimit(limit, unitCategory = null) {
  * O valor recebido e os limites estão na unidade base; `unitCategory` (opcional) só diz em que unidade
  * de exibição os limites aparecem na mensagem de erro (ex.: 'pressure', 'flow', 'length').
  */
+// Texto do editor da tabela da válvula: uma linha por ponto, "abertura; Kv/Kvmáx" em %. Aceita ";",
+// tabulação (colado de planilha) ou espaço entre os dois números, e vírgula decimal.
+export function parseValveCharacteristicTableText(text) {
+    const linhas = String(text ?? '').split(/\r?\n/).map((linha) => linha.trim()).filter(Boolean);
+    const pontos = [];
+    for (const linha of linhas) {
+        let partes = linha.split(/\s*[;\t]\s*/).filter(Boolean);
+        if (partes.length === 1) partes = linha.split(/\s+/);
+        if (partes.length !== 2) return null;
+        const abertura = parseStrictNumber(partes[0]);
+        const coeficiente = parseStrictNumber(partes[1]);
+        if (!Number.isFinite(abertura) || !Number.isFinite(coeficiente)) return null;
+        pontos.push([abertura, coeficiente]);
+    }
+    return pontos;
+}
+
 export class InputValidator {
     /**
      * Valida valor numerico dentro de limites.
@@ -61,6 +79,21 @@ export class InputValidator {
         }
 
         return { valid: true, value: num };
+    }
+
+    /**
+     * Valida a tabela de característica da válvula (abertura % × Kv/Kvmáx %).
+     */
+    static validateValveCharacteristicTable(text) {
+        const pontos = parseValveCharacteristicTableText(text);
+        if (!pontos) {
+            return { valid: false, error: translateLiteral('Use uma linha por ponto: abertura (%); Kv/Kvmáx (%)') };
+        }
+        const tabela = normalizarTabelaCaracteristica(pontos);
+        if (!tabela) {
+            return { valid: false, error: translateLiteral('A tabela precisa de 2 a 100 pontos, valores de 0 a 100% e aberturas diferentes') };
+        }
+        return { valid: true, value: tabela };
     }
 
     /**

@@ -135,8 +135,10 @@ const TOOLTIP_TEXTS = {
             valveCharacteristics: {
                 equal_percentage: 'Igual porcentagem: cada incremento de abertura aumenta a capacidade em uma proporção parecida. Dá controle fino em baixas aberturas e resposta forte perto de 100%.',
                 linear: 'Linear: a capacidade cresce quase proporcionalmente à abertura. É simples de entender e útil quando se deseja resposta uniforme ao longo do curso.',
-                quick_opening: 'Abertura rápida: libera grande parte da capacidade logo no início do curso. É indicada para comportamento mais liga/desliga do que igual porcentagem.'
+                quick_opening: 'Abertura rápida: libera grande parte da capacidade logo no início do curso. É indicada para comportamento mais liga/desliga do que igual porcentagem.',
+                table: 'Tabela: a capacidade (Kv/Kvmáx) em cada abertura vem dos pontos que você digitar, como a opção DataTable do DWSIM, com interpolação linear entre eles.'
             },
+            valveCharacteristicTable: 'Pontos da curva da válvula: abertura (%) e Kv/Kvmáx (%), uma linha por ponto. Mínimo de 2 pontos, valores de 0 a 100% e sem abertura repetida. Dá para colar duas colunas de uma planilha.',
             valveRangeability: 'Razão entre a maior e a menor capacidade controlável da válvula.',
             valveStroke: 'Tempo necessário para a válvula percorrer o curso até a nova posição. Só é usado com "Atuador de bancada real" ligado (rampa).',
             valveActuatorDelay: 'Atraso do atuador (Actuator Delay do DWSIM): tempo morto entre o comando de abertura e a válvula realmente se mover. 0 = abertura instantânea. Não é uma rampa: a posição salta para o comando depois do atraso. Com "Atuador de bancada real" ligado, vale o tempo de curso.',
@@ -324,8 +326,10 @@ const TOOLTIP_TEXTS = {
             valveCharacteristics: {
                 equal_percentage: 'Equal percentage: each opening increment increases capacity by a similar proportion. It gives fine control at low openings and strong response near 100%.',
                 linear: 'Linear: capacity grows almost proportionally to opening. It is simple to understand and useful when uniform response across the stroke is desired.',
-                quick_opening: 'Quick opening: releases much of the capacity near the beginning of the stroke. It is suited to behavior closer to on/off than fine control.'
+                quick_opening: 'Quick opening: releases much of the capacity near the beginning of the stroke. It is suited to behavior closer to on/off than fine control.',
+                table: 'Table: the capacity (Kv/Kvmax) at each opening comes from the points you enter, like the DWSIM DataTable option, with linear interpolation between them.'
             },
+            valveCharacteristicTable: 'Valve curve points: opening (%) and Kv/Kvmax (%), one line per point. At least 2 points, values from 0 to 100% and no repeated opening. You can paste two columns from a spreadsheet.',
             valveRangeability: 'Ratio between the largest and smallest controllable valve capacity.',
             valveStroke: 'Time required for the valve to travel to the new position. Only used with "Real bench actuator" on (ramp).',
             valveActuatorDelay: 'Actuator delay (DWSIM "Actuator Delay"): dead time between the opening command and the valve actually moving. 0 = instantaneous opening. It is not a ramp: the position jumps to the command after the delay. With "Real bench actuator" on, the stroke time applies instead.',
@@ -1018,6 +1022,12 @@ const LEGACY_PT_TO_EN = {
     'Igual porcentagem': 'Equal percentage',
     'Resposta linear': 'Linear response',
     'Abertura rápida': 'Quick opening',
+    'Tabela (abertura × Kv)': 'Table (opening × Kv)',
+    'Pontos da tabela: abertura (%); Kv/Kvmáx (%)': 'Table points: opening (%); Kv/Kvmax (%)',
+    'Uma linha por ponto, por exemplo "50; 20". Entre os pontos a capacidade é interpolada em linha reta; fora da faixa vale o ponto da ponta.': 'One line per point, for example "50; 20". Between points the capacity is interpolated linearly; outside the range the end point applies.',
+    'Tabela da característica': 'Characteristic table',
+    'Use uma linha por ponto: abertura (%); Kv/Kvmáx (%)': 'Use one line per point: opening (%); Kv/Kvmax (%)',
+    'A tabela precisa de 2 a 100 pontos, valores de 0 a 100% e aberturas diferentes': 'The table needs 2 to 100 points, values from 0 to 100% and distinct openings',
     'Para alterar unidade, Cv/Kv, K, estrangulamento, curva, rangeabilidade ou tempo de curso individualmente, selecione o perfil Personalizado.': 'To change unit, Cv/Kv, K, throttling, curve, rangeability, or stroke time individually, select the Custom profile.',
     'Com o ponto de ajuste ativo, o tanque modula somente a abertura; desative o PA para alterar unidade, Cv/Kv, K, estrangulamento, curva, rangeabilidade ou tempo de curso.': 'With the set point active, the tank modulates only the opening; disable SP to change unit, Cv/Kv, K, throttling, curve, rangeability, or stroke time.',
     'Com o ponto de ajuste ativo, trocar o perfil altera a geometria/curva usada pelo controle. Cv/Kv, K, estrangulamento, curva, rangeabilidade e tempo de curso continuam bloqueados para evitar ajustes finos acidentais durante a malha fechada.': 'With the set point active, changing the profile changes the geometry/curve used by control. Cv/Kv, K, throttling, curve, rangeability, and stroke time stay locked to avoid accidental fine tuning during closed-loop operation.',

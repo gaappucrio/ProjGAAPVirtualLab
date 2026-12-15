@@ -23,6 +23,7 @@ import { byId, isActive, setValue } from './PropertyDomAdapter.js';
 import { displayPercent, formatMeasuredValue, formatPumpPowerKw, formatResidenceTime, isIdealPipe, setFieldValue } from './PropertyValueFormatters.js';
 import { updateTankControlAvailabilityUI } from './TankSaturationAlertPresenter.js';
 import { syncCustomSelectValue } from './CustomSelect.js';
+import { syncValveCharacteristicTableField } from './component/ValveComponentPropertiesPresenter.js';
 
 function getPumpNpshMargin(component) {
     const npshRequeridoAtualM = component.npshRequeridoAtualM ?? component.npshRequeridoM ?? 0;
@@ -342,6 +343,7 @@ function updateValveValues(engine, component, { monitorController } = {}) {
             if (input) input.disabled = bloqueioParametros;
         });
     if (unidadeCoeficienteInput) unidadeCoeficienteInput.disabled = false;
+    syncValveCharacteristicTableField(component, bloqueioParametros);
 
     if (abEl && !isActive(numInput) && !isActive(abEl)) {
         abEl.value = displayPercent(component.grauAbertura);

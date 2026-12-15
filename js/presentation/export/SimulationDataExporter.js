@@ -127,6 +127,7 @@ export const COMPONENT_COLUMNS = [
     'K total efetivo da válvula',
     'Perfil da válvula',
     'Característica da válvula',
+    'Tabela da característica (%)',
     'Rangeabilidade',
     'Tempo de curso (s)',
     'Queda de pressão na válvula (bar)',
@@ -293,6 +294,7 @@ const EXPORT_LABELS_EN = {
     'K total efetivo da válvula': 'Total effective valve K',
     'Perfil da válvula': 'Valve profile',
     'Característica da válvula': 'Valve characteristic',
+    'Tabela da característica': 'Characteristic table',
     Rangeabilidade: 'Rangeability',
     'Tempo de curso': 'Stroke time',
     'Queda de pressão na válvula': 'Valve pressure drop',
@@ -401,6 +403,7 @@ const EXPORT_VALUE_TRANSLATIONS_EN = {
     equal_percentage: 'Equal percentage',
     linear: 'Linear',
     quick_opening: 'Quick opening',
+    table: 'Table',
     'ΔP fixo': 'Fixed ΔP',
     Curva: 'Curve'
 };
@@ -692,6 +695,12 @@ function buildComponentRow(component, engine = null) {
         row['K total efetivo da válvula'] = numberValue(parametrosValvula?.localLossCoeff, 5);
         row['Perfil da válvula'] = component.perfilCaracteristica || '';
         row['Característica da válvula'] = component.tipoCaracteristica || '';
+        // Só a característica por tabela usa os pontos ("abertura: Kv/Kvmáx", em %); nas outras a coluna fica vazia.
+        row['Tabela da característica (%)'] = component.tipoCaracteristica === 'table'
+            ? (component.getTabelaCaracteristica?.() || [])
+                .map((ponto) => `${ponto.aberturaPct}: ${ponto.coeficientePct}`)
+                .join('; ')
+            : '';
         row.Rangeabilidade = numberValue(component.rangeabilidade, 5);
         row['Tempo de curso (s)'] = numberValue(component.tempoCursoSegundos, 5);
         row['Queda de pressão na válvula (bar)'] = numberValue(component.deltaPAtualBar, 5);

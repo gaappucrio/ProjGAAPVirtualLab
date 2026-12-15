@@ -61,6 +61,7 @@ const CLONEABLE_PROPERTIES_BY_TYPE = {
         'considerarPerdaEstrangulamento',
         'perfilCaracteristica',
         'tipoCaracteristica',
+        'tabelaCaracteristica',
         'rangeabilidade',
         'tempoCursoSegundos',
         'atrasoAtuadorS'
@@ -229,6 +230,12 @@ export function applyComponentClipboardSnapshot(snapshot, component, { tag } = {
         component.setEstadoControleNivel?.(snapshot.estadoControleNivel);
     }
 
+    // Tabela da válvula vinda de arquivo editado à mão: guarda só a forma normalizada (ou a reta padrão),
+    // para não regravar uma estrutura inválida ao salvar ou copiar de novo.
+    if (snapshot.type === 'valve' && Object.hasOwn(component, 'tabelaCaracteristica')) {
+        component.tabelaCaracteristica = component.getTabelaCaracteristica();
+    }
+
     // Arquivos anteriores ao K por lado só tinham perdaLocalK, que valia para as duas correntes.
     if (snapshot.type === 'heat_exchanger') {
         const properties = snapshot.properties || {};
@@ -282,6 +289,7 @@ export function syncComponentVisualState(component) {
             considerarPerdaEstrangulamento: component.considerarPerdaEstrangulamento,
             perfilCaracteristica: component.perfilCaracteristica,
             tipoCaracteristica: component.tipoCaracteristica,
+            tabelaCaracteristica: component.getTabelaCaracteristica?.(),
             rangeabilidade: component.rangeabilidade,
             tempoCursoSegundos: component.tempoCursoSegundos,
             atrasoAtuadorS: component.atrasoAtuadorS

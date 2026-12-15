@@ -78,6 +78,10 @@ function getStableComponentSignature(rootComponent, component) {
             formatAlertSignatureNumber(component.perdaLocalK),
             component.perfilCaracteristica ?? '',
             component.tipoCaracteristica ?? '',
+            // Editar só os pontos da tabela também muda a rede (e reabre o alerta ignorado).
+            component.tipoCaracteristica === 'table'
+                ? (component.getTabelaCaracteristica?.() || []).map((p) => `${p.aberturaPct}:${p.coeficientePct}`).join(';')
+                : '',
             formatAlertSignatureNumber(component.rangeabilidade),
             formatAlertSignatureNumber(component.tempoCursoSegundos)
         );

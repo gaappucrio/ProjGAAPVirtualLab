@@ -212,9 +212,10 @@ test('válvula: característica segue o enum do Valve.vb (linear, igual porcenta
     const outraExpressao = caracteristica('UserDefined', '(OP/100)^2*100');
     assert.equal(outraExpressao.tipo, 'linear');
     assert.match(outraExpressao.avisos[0], /\(OP\/100\)\^2\*100.*não é linear/);
+    // DataTable sem pontos (as listas X/Y ficam em valvula-tabela.test.mjs): linear com aviso.
     const tabela = caracteristica('DataTable');
     assert.equal(tabela.tipo, 'linear');
-    assert.match(tabela.avisos[0], /tabela.*não suportada ainda/);
+    assert.match(tabela.avisos[0], /tabela.*sem pontos válidos/);
     // Sem a tag, o padrão do Valve.vb é UserDefined "1.0*OP": linear e sem aviso.
     const semTag = importarXml(plantaValvula('<Kv>100</Kv><OpeningPct>40</OpeningPct><EnableOpeningKvRelationship>true</EnableOpeningKvRelationship>'));
     assert.equal(componentePorTag(semTag.workspace, 'V').tipoCaracteristica, 'linear');
@@ -1045,4 +1046,40 @@ test('leitor ZIP: arquivo truncado e ZIP64 dão erro com mensagem, sem RangeErro
     const inicioCentral = zip64.readUInt32LE(zip64.length - 6);
     zip64.writeUInt32LE(0xffffffff, inicioCentral + 20); // tamanho comprimido no extra field ZIP64
     await assert.rejects(readDwsimFile(comoArquivo(zip64)), /ZIP64/);
+});
+
+// DataTable: listas <OpeningKvRelDataTableX>/<…Y> de <Item>, como o XMLSerializer do DWSIM grava.
+function valvulaComTabelaDwsim(listaX, listaY) {
+    const itens = (valores) => valores.map((v) => `<Item>${v}</Item>`).join('');
+    const { workspace, stats } = importarXml(plantaValvula('<Kv>100</Kv><OpeningPct>40</OpeningPct><FlowCoefficient>Kv</FlowCoefficient>'
+        + '<EnableOpeningKvRelationship>true</EnableOpeningKvRelationship>'
+        + '<DefinedOpeningKvRelationShipType>DataTable</DefinedOpeningKvRelationShipType>'
+        + `<OpeningKvRelDataTableX>${itens(listaX)}</OpeningKvRelDataTableX>`
+        + `<OpeningKvRelDataTableY>${itens(listaY)}</OpeningKvRelDataTableY>`));
+    return { propriedades: componentePorTag(workspace, 'V'), avisos: stats.warnings.filter((w) => w.startsWith('V:')) };
+}
+
+test('válvula DataTable: lê as listas X/Y do Valve.vb e avisa que o DWSIM ignora a coluna Kv', () => {
+    const { propriedades, avisos } = valvulaComTabelaDwsim([0, 50, 100], [0, 12, 100]);
+    assert.equal(propriedades.tipoCaracteristica, 'table');
+    assert.deepEqual(propriedades.tabelaCaracteristica, [
+        { aberturaPct: 0, coeficientePct: 0 },
+        { aberturaPct: 50, coeficientePct: 12 },
+        { aberturaPct: 100, coeficientePct: 100 }
+    ]);
+    assert.ok(avisos.some((a) => /DWSIM a ignora.*bug no Valve\.vb/.test(a)), `aviso do bug: ${avisos}`);
+
+    const valvula = new ValvulaLogica('V', 'V', 0, 0);
+    valvula.tipoCaracteristica = propriedades.tipoCaracteristica;
+    valvula.tabelaCaracteristica = propriedades.tabelaCaracteristica;
+    approx(valvula.getCharacteristicFactor(propriedades.grauAbertura / 100), 0.12 * 0.8, 1e-12, 'abertura de 40%: 4/5 do caminho até 12%');
+});
+
+test('válvula DataTable: tabela vazia ou inválida cai na linear com aviso', () => {
+    for (const [x, y, caso] of [[[], [], 'vazia'], [[0, 50], [0], 'listas de tamanhos diferentes'], [[0, 50, 50], [0, 10, 20], 'abertura repetida']]) {
+        const { propriedades, avisos } = valvulaComTabelaDwsim(x, y);
+        assert.equal(propriedades.tipoCaracteristica, 'linear', caso);
+        assert.equal(propriedades.tabelaCaracteristica, undefined, caso);
+        assert.ok(avisos.some((a) => /sem pontos válidos/.test(a)), `${caso}: ${avisos}`);
+    }
 });

@@ -14,7 +14,10 @@ const KV_PER_CV = 1 / 1.16;
 const SECONDS_PER_HOUR = 3600;
 const PA_PER_BAR = 1e5;
 const SG_REFERENCE_DENSITY_KG_M3 = 1000;
-const TIPOS_CARACTERISTICA = Object.freeze(['equal_percentage', 'linear', 'quick_opening']);
+const TIPOS_CARACTERISTICA = Object.freeze(['equal_percentage', 'linear', 'quick_opening', 'table']);
+// Característica por tabela (DataTable do DWSIM): pontos de abertura (%) × Kv/Kvmáx (%).
+const MIN_PONTOS_TABELA_CARACTERISTICA = 2;
+const MAX_PONTOS_TABELA_CARACTERISTICA = 100;
 const LIMIAR_FECHAMENTO_PERCENTUAL = 0.05;
 const LIMIAR_FECHAMENTO_NORMALIZADO = LIMIAR_FECHAMENTO_PERCENTUAL / 100;
 const CONSIDERAR_PERDA_ESTRANGULAMENTO_PADRAO = false;
@@ -60,6 +63,61 @@ export const VALVE_PROFILE_DEFINITIONS = Object.freeze({
 
 function normalizarTipoCaracteristica(tipo) {
     return TIPOS_CARACTERISTICA.includes(tipo) ? tipo : PERFIL_PADRAO;
+}
+
+// Tabela padrão: reta de 0 a 100% (equivale à linear até o usuário editar os pontos).
+export function criarTabelaCaracteristicaPadrao() {
+    return [
+        { aberturaPct: 0, coeficientePct: 0 },
+        { aberturaPct: 100, coeficientePct: 100 }
+    ];
+}
+
+// Aceita pontos como { aberturaPct, coeficientePct } ou [abertura, coeficiente]. Devolve os pontos
+// ordenados pela abertura ou null se a tabela não for utilizável: valor não finito ou fora de 0–100%,
+// abertura repetida, menos de 2 ou mais de 100 pontos (o editor do DWSIM lê no máximo 100 linhas).
+export function normalizarTabelaCaracteristica(pontos) {
+    if (!Array.isArray(pontos)) return null;
+    if (pontos.length < MIN_PONTOS_TABELA_CARACTERISTICA || pontos.length > MAX_PONTOS_TABELA_CARACTERISTICA) return null;
+
+    const normalizados = [];
+    for (const ponto of pontos) {
+        const abertura = Number(Array.isArray(ponto) ? ponto[0] : ponto?.aberturaPct);
+        const coeficiente = Number(Array.isArray(ponto) ? ponto[1] : ponto?.coeficientePct);
+        if (!Number.isFinite(abertura) || !Number.isFinite(coeficiente)) return null;
+        if (abertura < 0 || abertura > 100 || coeficiente < 0 || coeficiente > 100) return null;
+        normalizados.push({ aberturaPct: abertura, coeficientePct: coeficiente });
+    }
+
+    normalizados.sort((a, b) => a.aberturaPct - b.aberturaPct);
+    for (let i = 1; i < normalizados.length; i += 1) {
+        if (normalizados[i].aberturaPct === normalizados[i - 1].aberturaPct) return null;
+    }
+    return normalizados;
+}
+
+// Interpolação linear por trechos entre os pontos; fora da faixa da tabela vale o ponto da ponta.
+// (O DWSIM pretendia uma interpolação racional de Floater-Hormann, mas o Valve.vb passa a coluna de
+// abertura nos dois argumentos e ignora a de Kv; ver docs/Equacoes_e_Fisica_GAAP.md.)
+export function interpolarTabelaCaracteristica(tabela, aberturaPct) {
+    if (!Array.isArray(tabela) || tabela.length === 0) return aberturaPct;
+    if (aberturaPct <= tabela[0].aberturaPct) return tabela[0].coeficientePct;
+    const ultimo = tabela[tabela.length - 1];
+    if (aberturaPct >= ultimo.aberturaPct) return ultimo.coeficientePct;
+
+    for (let i = 1; i < tabela.length; i += 1) {
+        const fim = tabela[i];
+        if (aberturaPct > fim.aberturaPct) continue;
+        const inicio = tabela[i - 1];
+        const fracao = (aberturaPct - inicio.aberturaPct) / (fim.aberturaPct - inicio.aberturaPct);
+        return inicio.coeficientePct + ((fim.coeficientePct - inicio.coeficientePct) * fracao);
+    }
+    return ultimo.coeficientePct;
+}
+
+function copiarTabelaCaracteristica(tabela) {
+    return (normalizarTabelaCaracteristica(tabela) ?? criarTabelaCaracteristicaPadrao())
+        .map((ponto) => ({ ...ponto }));
 }
 
 function normalizarPerfil(perfilId) {
@@ -116,6 +174,7 @@ export class ValvulaLogica extends ComponenteFisico {
         this.perfilCaracteristica = perfilPadrao.id;
         this.tipoCaracteristica = perfilPadrao.tipoCaracteristica;
         this.rangeabilidade = perfilPadrao.rangeabilidade;
+        this.tabelaCaracteristica = criarTabelaCaracteristicaPadrao();
         this.deltaPAtualBar = 0;
         this.tempoCursoSegundos = perfilPadrao.tempoCursoSegundos;
         // "Actuator Delay" do DWSIM: tempo morto entre o comando e a abertura (0 = abertura instantânea).
@@ -138,6 +197,7 @@ export class ValvulaLogica extends ComponenteFisico {
             considerarPerdaEstrangulamento: this.considerarPerdaEstrangulamento,
             perfilCaracteristica: this.perfilCaracteristica,
             tipoCaracteristica: this.tipoCaracteristica,
+            tabelaCaracteristica: copiarTabelaCaracteristica(this.tabelaCaracteristica),
             rangeabilidade: this.rangeabilidade,
             tempoCursoSegundos: this.tempoCursoSegundos,
             atrasoAtuadorS: this.atrasoAtuadorS,
@@ -184,6 +244,11 @@ export class ValvulaLogica extends ComponenteFisico {
         if (safeOpening <= LIMIAR_FECHAMENTO_NORMALIZADO) return 0;
         if (this.tipoCaracteristica === 'linear') return safeOpening;
         if (this.tipoCaracteristica === 'quick_opening') return Math.sqrt(safeOpening);
+        if (this.tipoCaracteristica === 'table') {
+            // Tabela inválida (arquivo editado à mão) cai na reta, como a tabela padrão.
+            const tabela = normalizarTabelaCaracteristica(this.tabelaCaracteristica) ?? criarTabelaCaracteristicaPadrao();
+            return clamp(interpolarTabelaCaracteristica(tabela, safeOpening * 100) / 100, 0, 1);
+        }
 
         const minFactor = 1 / Math.max(2, this.rangeabilidade);
         const normalized = (Math.pow(this.rangeabilidade, safeOpening) - 1) / (this.rangeabilidade - 1);
@@ -330,6 +395,7 @@ export class ValvulaLogica extends ComponenteFisico {
         this._parametrosManuaisControleNivel.considerarPerdaEstrangulamento = this.considerarPerdaEstrangulamento;
         this._parametrosManuaisControleNivel.perfilCaracteristica = this.perfilCaracteristica;
         this._parametrosManuaisControleNivel.tipoCaracteristica = this.tipoCaracteristica;
+        this._parametrosManuaisControleNivel.tabelaCaracteristica = copiarTabelaCaracteristica(this.tabelaCaracteristica);
         this._parametrosManuaisControleNivel.rangeabilidade = this.rangeabilidade;
         this._parametrosManuaisControleNivel.tempoCursoSegundos = this.tempoCursoSegundos;
     }
@@ -413,6 +479,22 @@ export class ValvulaLogica extends ComponenteFisico {
         return true;
     }
 
+    getTabelaCaracteristica() {
+        return copiarTabelaCaracteristica(this.tabelaCaracteristica);
+    }
+
+    // Recusa a tabela inválida (devolve false e mantém a atual).
+    setTabelaCaracteristica(pontos, options = {}) {
+        if (!this._podeEditarParametros(options)) return false;
+
+        const tabela = normalizarTabelaCaracteristica(pontos);
+        if (!tabela) return false;
+        this.tabelaCaracteristica = tabela;
+        this._marcarPerfilPersonalizado(options);
+        this._notificarEstado();
+        return true;
+    }
+
     setRangeabilidade(valor, options = {}) {
         if (!this._podeEditarParametros(options)) return false;
 
@@ -454,6 +536,7 @@ export class ValvulaLogica extends ComponenteFisico {
                 considerarPerdaEstrangulamento: this.considerarPerdaEstrangulamento,
                 perfilCaracteristica: this.perfilCaracteristica,
                 tipoCaracteristica: this.tipoCaracteristica,
+                tabelaCaracteristica: copiarTabelaCaracteristica(this.tabelaCaracteristica),
                 rangeabilidade: this.rangeabilidade,
                 tempoCursoSegundos: this.tempoCursoSegundos
             };
@@ -492,6 +575,7 @@ export class ValvulaLogica extends ComponenteFisico {
             this.considerarPerdaEstrangulamento = this._parametrosManuaisControleNivel.considerarPerdaEstrangulamento === true;
             this.perfilCaracteristica = this._parametrosManuaisControleNivel.perfilCaracteristica;
             this.tipoCaracteristica = this._parametrosManuaisControleNivel.tipoCaracteristica;
+            this.tabelaCaracteristica = copiarTabelaCaracteristica(this._parametrosManuaisControleNivel.tabelaCaracteristica);
             this.rangeabilidade = this._parametrosManuaisControleNivel.rangeabilidade;
             this.tempoCursoSegundos = this._parametrosManuaisControleNivel.tempoCursoSegundos;
             this._comandosAtuador.length = 0;

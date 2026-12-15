@@ -18,7 +18,6 @@ Origem: revisão de fidelidade ao DWSIM de 2026-11-26.
 
 | # | Pendência | Observação |
 |---|---|---|
-| 6 | **Característica `DataTable` da válvula.** Hoje o importador cai para linear e avisa. | Implementar a interpolação da tabela do DWSIM. |
 | 7 | **Opção `considerarPerdaEstrangulamento` da válvula.** Ela soma `(1/f − 1)` por cima do Kv efetivo, que já representa o estrangulamento, então conta a perda duas vezes. O padrão é desligado. | Decidir entre remover a opção ou mantê-la rotulada como "extra didático". |
 | 8 | **Massa térmica da parede do trocador.** | Item aberto desde a migração de 2026-10. |
 | 9 | **Atraso de transporte nos canos.** | Item aberto desde a migração de 2026-10. |

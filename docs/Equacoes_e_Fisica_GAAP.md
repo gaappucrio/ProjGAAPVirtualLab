@@ -200,6 +200,15 @@ A resposta entre a porcentagem de abertura do atuador e a abertura efetiva ($K_v
 3. **Abertura Rápida (Quick Opening):**
    $$f(x) = \sqrt{x}$$
 
+4. **Tabela (DataTable do DWSIM):** pontos $(x_i, c_i)$ digitados pelo usuário, com a abertura $x_i$ e $c_i = K_v/K_{v,\max}$, ambos em %. Entre dois pontos, interpolação linear; fora da faixa da tabela, vale o ponto da ponta:
+   $$f(x) = \frac{1}{100}\left[c_i + (c_{i+1} - c_i)\,\frac{100x - x_i}{x_{i+1} - x_i}\right], \qquad x_i \le 100x \le x_{i+1}$$
+   A tabela precisa de 2 a 100 pontos, valores de 0 a 100% e aberturas diferentes (`normalizarTabelaCaracteristica`). A tabela padrão é a reta (0; 0)–(100; 100). O importador lê as listas `<OpeningKvRelDataTableX>` (abertura) e `<OpeningKvRelDataTableY>` (Kv/Kvmáx) do `.dwxmz`; sem pontos válidos, importa como linear com aviso.
+
+   **Bug do DWSIM (encontrado em 2026-12-15).** O `Valve.vb` (ramos `windows` e `master` do repositório DanWBR/dwsim, linhas 424 em `RunDynamicModel` e 1046 em `Calculate`) calcula
+   `MathNet.Numerics.Interpolate.RationalWithoutPoles(OpeningKvRelDataTableX, OpeningKvRelDataTableX).Interpolate(OpeningPct) / 100`:
+   a coluna de abertura entra nos dois argumentos e a coluna Kv (`OpeningKvRelDataTableY`) nunca é usada no cálculo. Os dois editores do DWSIM (`EditingForm_Valve.vb` e `ValveDataEditor.cs`) gravam a coluna "Kv/Kvmax (%)" em Y, então o dado do usuário existe e é descartado. Interpolando os pontos $(x_i, x_i)$, a interpolação racional de Floater-Hormann (ordem $\min(3, N-1)$, `Barycentric.cs` do MathNet) devolve a própria abertura: no DWSIM a "tabela" sempre dá uma válvula **linear**. Conferido com um porte do `Barycentric.cs` para JavaScript (não com o MathNet compilado): com a tabela (0; 0), (10; 1,5), (20; 3), (30; 5), (50; 12), (70; 28), (90; 65), (100; 100), o DWSIM dá 25,000% de Kv a 25% de abertura e 60,000% a 60%; a interpolação de Floater-Hormann sobre a coluna Kv, que era a intenção, daria 3,9% e 18,5%, e a linear por trechos do GAAP dá 4,0% e 20,0%. Com 1 ponto só, o DWSIM devolve uma constante; com 0 pontos ou abertura repetida, falha. Não achamos issue sobre isso no repositório do DWSIM.
+   O GAAP usa a coluna Kv, que é o que o usuário digitou. Por isso uma válvula com DataTable importada do DWSIM tem vazão diferente da que o DWSIM mostra, e o importador avisa. A interpolação também é outra: o DWSIM pretendia a racional de Floater-Hormann, que pode oscilar entre pontos irregulares; o GAAP usa a linear por trechos, que é monotônica quando a tabela é.
+
 Onde:
 - $f(x)$: Fração de capacidade efetiva da válvula ($0 \le f(x) \le 1$, tal que $K_{v,\text{efetivo}} = K_{v,\max} \cdot f(x)$)
 - $R$: Rangeabilidade inerente da válvula (razão entre vazão máxima e mínima controlável; padrão 30 no perfil igual-%, limitada a $[5, 1000]$; o padrão do DWSIM é 50)

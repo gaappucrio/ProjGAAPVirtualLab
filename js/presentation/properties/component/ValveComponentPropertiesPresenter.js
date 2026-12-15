@@ -7,6 +7,7 @@ import {
     bindCustomSelect,
     byId,
     displayUnitValue,
+    escapeHtml,
     getPresentationEngine,
     hintAttr,
     isActive,
@@ -106,6 +107,23 @@ function updateValveCoefficientInput(comp, cvInput, unitInput, labelEl) {
     }
 }
 
+// Uma linha por ponto, "abertura; Kv/Kvmáx" (%), no mesmo formato que o editor aceita.
+export function formatValveCharacteristicTable(tabela) {
+    return (tabela || [])
+        .map((ponto) => `${ponto.aberturaPct}; ${ponto.coeficientePct}`)
+        .join('\n');
+}
+
+// Mostra o editor só na característica por tabela e mantém o texto em dia sem atropelar a digitação.
+export function syncValveCharacteristicTableField(comp, bloqueioParametros) {
+    const grupo = byId('grupo-tabela-caracteristica-valvula');
+    const campo = byId('input-tabela-caracteristica-valvula');
+    if (grupo) grupo.style.display = comp.tipoCaracteristica === 'table' ? '' : 'none';
+    if (!campo) return;
+    campo.disabled = bloqueioParametros;
+    if (!isActive(campo)) campo.value = formatValveCharacteristicTable(comp.getTabelaCaracteristica?.());
+}
+
 function renderValveSizingAlert(comp, controladaPorSetpoint) {
     const diagnostico = comp.getDiagnosticoDimensionamento?.();
     const visible = diagnostico?.ativo === true;
@@ -148,6 +166,7 @@ export const VALVE_PROPERTIES_PRESENTER = {
             if (characteristic === 'equal_percentage') return 'Igual porcentagem';
             if (characteristic === 'linear') return 'Linear';
             if (characteristic === 'quick_opening') return 'Abertura rápida';
+            if (characteristic === 'table') return 'Tabela (abertura × Kv)';
             return 'Linear';
         }
         const selectedProfileHint = profileHints[perfilAtual] ?? TOOLTIP.valveProfile;
@@ -244,9 +263,15 @@ export const VALVE_PROPERTIES_PRESENTER = {
                         <li class="custom-select-option ${comp.tipoCaracteristica === 'equal_percentage' ? 'selected' : ''}" data-value="equal_percentage" title="${characteristicHints.equal_percentage}">Igual porcentagem</li>
                         <li class="custom-select-option ${comp.tipoCaracteristica === 'linear' ? 'selected' : ''}" data-value="linear" title="${characteristicHints.linear}">Linear</li>
                         <li class="custom-select-option ${comp.tipoCaracteristica === 'quick_opening' ? 'selected' : ''}" data-value="quick_opening" title="${characteristicHints.quick_opening}">Abertura rápida</li>
+                        <li class="custom-select-option ${comp.tipoCaracteristica === 'table' ? 'selected' : ''}" data-value="table" title="${characteristicHints.table}">Tabela (abertura × Kv)</li>
                     </ul>
                 </div>
                 <p id="texto-caracteristica-valvula" title="${selectedCharacteristicHint}" style="margin:6px 0 0; font-size:11px; line-height:1.45; color:#5f6f7f;">${selectedCharacteristicHint}</p>
+            </div>
+            <div class="prop-group" id="grupo-tabela-caracteristica-valvula" style="${comp.tipoCaracteristica === 'table' ? '' : 'display:none;'}">
+                <label for="input-tabela-caracteristica-valvula" ${hintAttr(TOOLTIP.valveCharacteristicTable)}>Pontos da tabela: abertura (%); Kv/Kvmáx (%)</label>
+                <textarea id="input-tabela-caracteristica-valvula" rows="6" spellcheck="false" ${hintAttr(TOOLTIP.valveCharacteristicTable)} style="width:100%; box-sizing:border-box; font-family:monospace;" ${bloqueioParametrosAttr}>${escapeHtml(formatValveCharacteristicTable(comp.getTabelaCaracteristica?.()))}</textarea>
+                <p style="margin:6px 0 0; font-size:11px; line-height:1.45; color:#5f6f7f;">Uma linha por ponto, por exemplo "50; 20". Entre os pontos a capacidade é interpolada em linha reta; fora da faixa vale o ponto da ponta.</p>
             </div>
             <div class="prop-group">
                 ${makeLabel('Rangeabilidade', TOOLTIP.valveRangeability)}
@@ -275,6 +300,7 @@ export const VALVE_PROPERTIES_PRESENTER = {
         const perdaEstrangulamentoInput = byId('input-perda-estrangulamento-valvula');
         const perfilInput = byId('input-perfil-valvula');
         const caracteristicaInput = byId('input-caracteristica-valvula');
+        const tabelaCaracteristicaInput = byId('input-tabela-caracteristica-valvula');
         const rangeabilidadeInput = byId('input-rangeabilidade-valvula');
         const cursoInput = byId('input-curso-valvula');
         const atrasoAtuadorInput = byId('input-atraso-atuador-valvula');
@@ -322,6 +348,7 @@ export const VALVE_PROPERTIES_PRESENTER = {
                 if (input) input.disabled = bloqueioParametros;
             });
             if (unidadeCoeficienteInput) unidadeCoeficienteInput.disabled = false;
+            syncValveCharacteristicTableField(comp, bloqueioParametros);
         };
         const parametrosAvancadosEditaveis = () => !valvulaBloqueadaPorSetpoint() && perfilEhPersonalizado();
         const refreshValvePanel = () => {
@@ -420,7 +447,24 @@ export const VALVE_PROPERTIES_PRESENTER = {
             }
             comp.setTipoCaracteristica(event.target.value);
             atualizarDescricaoCaracteristica();
+            syncValveCharacteristicTableField(comp, !parametrosAvancadosEditaveis());
             notifyPanelRefresh();
+        });
+        bind('input-tabela-caracteristica-valvula', 'change', (event) => {
+            if (!parametrosAvancadosEditaveis()) {
+                event.target.value = formatValveCharacteristicTable(comp.getTabelaCaracteristica());
+                sincronizarBloqueioSetpoint();
+                return;
+            }
+            validateInputWithFeedback(
+                event.target,
+                (value) => InputValidator.validateValveCharacteristicTable(value),
+                'Tabela da característica',
+                (tabela) => {
+                    comp.setTabelaCaracteristica(tabela);
+                    event.target.value = formatValveCharacteristicTable(comp.getTabelaCaracteristica());
+                }
+            );
         });
         bind('input-rangeabilidade-valvula', 'change', (event) => {
             if (!parametrosAvancadosEditaveis()) {
