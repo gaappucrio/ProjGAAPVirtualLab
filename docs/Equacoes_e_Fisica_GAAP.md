@@ -288,7 +288,7 @@ $$P_{hid} = \rho \cdot g \cdot h $$
 Onde:
 - $P_{hid}$: Pressão hidrostática no bocal de fundo do tanque (Pa, convertida para bar no motor: $P_{\text{bar}} = P_{hid} / 10^5$)
 - $\rho$: Densidade do líquido contido no tanque ($kg/m^3$)
-- $g$: Aceleração da gravidade ($9{,}81\text{ m/s}^2$)
+- $g$: Aceleração da gravidade ($9{,}81\text{ m/s}^2$, em todo o GAAP). O DWSIM usa 9,8 no `Tank.vb` e nas correlações de escoamento chamadas pelo `Pipe.vb` (`FlowPackageBaseClass.vb`) e 9,81 no `Pump.vb`; a diferença na carga estática é de 0,1%, e a decisão (2026-12-15) foi manter um valor único.
 - $h$: Altura do nível de líquido no interior do tanque ($m$, obtida por $h = (V_{\text{atual}} / V_{\max}) \cdot H_{\text{útil}}$, ou seja, tanque prismático, como no DWSIM: `RelativeLevel · Height`)
 
 O DWSIM dinâmico calcula a saída do tanque como $101325 + \rho \cdot 9{,}8 \cdot h$ (Pa). O GAAP usa $g = 9{,}81$, o que dá 0,1% de diferença no termo $\rho g h$.
