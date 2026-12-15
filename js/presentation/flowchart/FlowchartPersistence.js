@@ -24,8 +24,6 @@ function setIfMissing(properties, key, value) {
 // um arquivo v1 recente, que já traz o campo, não é alterado.
 const COMPONENT_V1_DEFAULTS = {
     valve: (properties) => {
-        // Antes da opção, a perda de estrangulamento (1/f - 1) sempre entrava no K da válvula.
-        setIfMissing(properties, 'considerarPerdaEstrangulamento', true);
         setIfMissing(properties, 'unidadeCoeficienteVazao', 'cv');
         setIfMissing(properties, 'atrasoAtuadorS', 0);
     },

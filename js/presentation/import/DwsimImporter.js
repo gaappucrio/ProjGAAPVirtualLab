@@ -1043,7 +1043,6 @@ function valveParameters(simEl, report = NOOP_REPORT) {
         cv: Math.max(0.05, cv),
         unidadeCoeficienteVazao: arquivoEmCv ? 'cv' : 'kv',
         perdaLocalK: 0,
-        considerarPerdaEstrangulamento: false,
         perfilCaracteristica: 'custom',
         tipoCaracteristica,
         ...(tabelaCaracteristica ? { tabelaCaracteristica } : {}),

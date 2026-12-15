@@ -117,7 +117,6 @@ export function diagnosticarDimensionamentoValvula(valve) {
     const adjustableLossCoeff = Math.max(
         0,
         finiteNumber(valve?.perdaLocalK, 0)
-            + finiteNumber(parametros.appliedThrottlingLoss, 0)
     );
     const severity = severityFrom({
         flowLps,

@@ -331,7 +331,6 @@ function updateValveValues(engine, component, { monitorController } = {}) {
     const unidadeCoeficienteInput = byId('input-unidade-coeficiente-valvula');
     const coeficienteLabel = byId('label-coeficiente-valvula');
     const perdaInput = byId('input-perda-k');
-    const perdaEstrangulamentoInput = byId('input-perda-estrangulamento-valvula');
     const perfilInput = byId('input-perfil-valvula');
     const caracteristicaInput = byId('input-caracteristica-valvula');
     const rangeabilidadeInput = byId('input-rangeabilidade-valvula');
@@ -346,7 +345,7 @@ function updateValveValues(engine, component, { monitorController } = {}) {
             if (input) input.disabled = bloqueadaPorSetpoint;
         });
     if (perfilInput) perfilInput.disabled = false;
-    [cvInput, perdaInput, perdaEstrangulamentoInput, caracteristicaInput, rangeabilidadeInput, cursoInput]
+    [cvInput, perdaInput, caracteristicaInput, rangeabilidadeInput, cursoInput]
         .forEach((input) => {
             if (input) input.disabled = bloqueioParametros;
         });
@@ -370,9 +369,6 @@ function updateValveValues(engine, component, { monitorController } = {}) {
     }
     if (coeficienteLabel) coeficienteLabel.textContent = `Coeficiente de vazão (${unidadeLabel})`;
     if (perdaInput && !isActive(perdaInput)) perdaInput.value = component.perdaLocalK.toFixed(3);
-    if (perdaEstrangulamentoInput && !isActive(perdaEstrangulamentoInput)) {
-        perdaEstrangulamentoInput.checked = component.considerarPerdaEstrangulamento === true;
-    }
     if (rangeabilidadeInput && !isActive(rangeabilidadeInput)) rangeabilidadeInput.value = component.rangeabilidade;
     if (cursoInput && !isActive(cursoInput)) cursoInput.value = component.tempoCursoSegundos;
     setValue('disp-abertura-efetiva-valvula', component.aberturaEfetiva.toFixed(1));

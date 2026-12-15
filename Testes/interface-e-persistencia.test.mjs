@@ -372,7 +372,6 @@ test('persistência: v1 -> v2 preenche o que a época implicava, sem sobrescreve
     assert.equal(migrado.units, undefined, 'v1 não tem unidades');
 
     const props = (id) => migrado.workspace.components.find((c) => c.id === id).snapshot.properties;
-    assert.equal(props('V-1').considerarPerdaEstrangulamento, true, 'antes da opção, a perda de estrangulamento sempre valia');
     assert.equal(props('V-1').unidadeCoeficienteVazao, 'cv');
     assert.equal(props('V-1').atrasoAtuadorS, 0);
     assert.equal(props('H-1').perdaLocal2K, 3, 'K da corrente 2 = o K único do arquivo');
@@ -387,16 +386,16 @@ test('persistência: v1 -> v2 preenche o que a época implicava, sem sobrescreve
 
     // um v1 recente que já traz o campo não é alterado
     const recente = criarDocumentoV1();
-    recente.workspace.components[1].snapshot.properties.considerarPerdaEstrangulamento = false;
+    recente.workspace.components[1].snapshot.properties.unidadeCoeficienteVazao = 'kv';
     recente.workspace.components[2].snapshot.properties.volumeInternoL = 5;
     const { document: recenteMigrado } = parseFlowchartDocument(recente);
-    assert.equal(recenteMigrado.workspace.components[1].snapshot.properties.considerarPerdaEstrangulamento, false);
+    assert.equal(recenteMigrado.workspace.components[1].snapshot.properties.unidadeCoeficienteVazao, 'kv');
     assert.equal(recenteMigrado.workspace.components[2].snapshot.properties.volumeInternoL, 5);
 
     // workspace solto (sem envelope) é tratado como v1
     const { document: solto } = parseFlowchartDocument(criarDocumentoV1().workspace);
     assert.equal(solto.version, 2);
-    assert.equal(solto.workspace.components[1].snapshot.properties.considerarPerdaEstrangulamento, true);
+    assert.equal(solto.workspace.components[1].snapshot.properties.unidadeCoeficienteVazao, 'cv');
 
     // versão futura é recusada
     assert.throws(() => migrateFlowchartDocument({ version: 99, workspace: {} }), /mais nova/);
@@ -408,7 +407,10 @@ test('persistência: arquivo v1 abre com o comportamento antigo; unidades salvas
 
     const valvula = engine.componentes.find((c) => c instanceof ValvulaLogica);
     const trocador = engine.componentes.find((c) => c instanceof TrocadorCalorLogico);
-    assert.equal(valvula.considerarPerdaEstrangulamento, true);
+    // A opção de estrangulamento extra foi removida (contava a perda duas vezes): arquivos antigos
+    // abrem com a perda só do Cv efetivo e do K.
+    const parametrosValvula = valvula.getParametrosHidraulicos();
+    assert.ok(Math.abs(parametrosValvula.localLossCoeff - parametrosValvula.lossFromCv) < 1e-12);
     assert.equal(trocador.volumeInternoL, 0);
     assert.equal(trocador.perdaLocal2K, 3);
     assert.equal(trocador.fatorF, 1);

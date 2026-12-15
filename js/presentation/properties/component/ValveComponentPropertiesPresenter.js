@@ -174,7 +174,6 @@ export const VALVE_PROPERTIES_PRESENTER = {
         const unidadeCoeficiente = getValveCoefficientUnit(comp);
         const valorCoeficiente = getValveCoefficientDisplayValue(comp, unidadeCoeficiente);
         const maxCoeficiente = getValveCoefficientMax(comp, unidadeCoeficiente);
-        const considerarPerdaEstrangulamento = comp.considerarPerdaEstrangulamento === true;
         const basicContent = `
             <div class="prop-group">
                 <label ${hintAttr(TOOLTIP.valveOpening)}>Abertura
@@ -220,8 +219,8 @@ export const VALVE_PROPERTIES_PRESENTER = {
                     </ul>
                 </div>
                 <p id="texto-perfil-valvula" title="${selectedProfileHint}" style="margin:6px 0 0; font-size:11px; line-height:1.45; color:#5f6f7f;">${selectedProfileHint}</p>
-                ${!controladaPorSetpoint && !perfilPersonalizado ? '<p style="margin:6px 0 0; font-size:11px; line-height:1.45; color:#7f8c8d;">Para alterar unidade, Cv/Kv, K, estrangulamento, curva, rangeabilidade ou tempo de curso individualmente, selecione o perfil Personalizado.</p>' : ''}
-                ${controladaPorSetpoint ? '<p style="margin:6px 0 0; font-size:11px; line-height:1.45; color:#c0392b;">Com o ponto de ajuste ativo, trocar o perfil altera a geometria/curva usada pelo controle. Cv/Kv, K, estrangulamento, curva, rangeabilidade e tempo de curso continuam bloqueados para evitar ajustes finos acidentais durante a malha fechada.</p>' : ''}
+                ${!controladaPorSetpoint && !perfilPersonalizado ? '<p style="margin:6px 0 0; font-size:11px; line-height:1.45; color:#7f8c8d;">Para alterar unidade, Cv/Kv, K, curva, rangeabilidade ou tempo de curso individualmente, selecione o perfil Personalizado.</p>' : ''}
+                ${controladaPorSetpoint ? '<p style="margin:6px 0 0; font-size:11px; line-height:1.45; color:#c0392b;">Com o ponto de ajuste ativo, trocar o perfil altera a geometria/curva usada pelo controle. Cv/Kv, K, curva, rangeabilidade e tempo de curso continuam bloqueados para evitar ajustes finos acidentais durante a malha fechada.</p>' : ''}
             </div>
             <div class="prop-group">
                 ${makeLabel('Tipo do Coeficiente', TOOLTIP.valveFlowCoefficientUnit)}
@@ -244,12 +243,6 @@ export const VALVE_PROPERTIES_PRESENTER = {
             <div class="prop-group">
                 ${makeLabel('Coeficiente de perda (K)', TOOLTIP.valveK)}
                 <input type="number" id="input-perda-k" ${hintAttr(TOOLTIP.valveK)} value="${comp.perdaLocalK.toFixed(3)}" step="0.01" min="0.0" max="100" ${bloqueioParametrosAttr}>
-            </div>
-            <div class="prop-group">
-                <label ${hintAttr(TOOLTIP.valveThrottlingLoss)} class="checkbox-label">
-                    <input type="checkbox" id="input-perda-estrangulamento-valvula" ${hintAttr(TOOLTIP.valveThrottlingLoss)} ${considerarPerdaEstrangulamento ? 'checked' : ''} ${bloqueioParametrosAttr}>
-                    <span>Considerar perda de estrangulamento</span>
-                </label>
             </div>
             <div class="prop-group">
                 ${makeLabel('Relação Abertura / Kv[Cv]', TOOLTIP.valveCharacteristic)}
@@ -286,7 +279,7 @@ export const VALVE_PROPERTIES_PRESENTER = {
         return renderPropertyTabs({
             basicContent,
             advancedContent,
-            advancedDescription: 'Aba indicada para escolher perfis de válvula. Use Personalizado quando quiser ajustar unidade, Cv/Kv, K, estrangulamento, característica, rangeabilidade e tempo de curso individualmente.'
+            advancedDescription: 'Aba indicada para escolher perfis de válvula. Use Personalizado quando quiser ajustar unidade, Cv/Kv, K, característica, rangeabilidade e tempo de curso individualmente.'
         });
     },
     bind: (comp) => {
@@ -297,7 +290,6 @@ export const VALVE_PROPERTIES_PRESENTER = {
         const unidadeCoeficienteInput = byId('input-unidade-coeficiente-valvula');
         const coeficienteLabel = byId('label-coeficiente-valvula');
         const perdaInput = byId('input-perda-k');
-        const perdaEstrangulamentoInput = byId('input-perda-estrangulamento-valvula');
         const perfilInput = byId('input-perfil-valvula');
         const caracteristicaInput = byId('input-caracteristica-valvula');
         const tabelaCaracteristicaInput = byId('input-tabela-caracteristica-valvula');
@@ -344,7 +336,7 @@ export const VALVE_PROPERTIES_PRESENTER = {
             const unidadeWrapper = byId('input-unidade-coeficiente-valvula-wrapper');
             if (unidadeWrapper) unidadeWrapper.classList.toggle('disabled', false);
 
-            [cvInput, perdaInput, perdaEstrangulamentoInput, caracteristicaInput, rangeabilidadeInput, cursoInput].forEach((input) => {
+            [cvInput, perdaInput, caracteristicaInput, rangeabilidadeInput, cursoInput].forEach((input) => {
                 if (input) input.disabled = bloqueioParametros;
             });
             if (unidadeCoeficienteInput) unidadeCoeficienteInput.disabled = false;
@@ -429,15 +421,6 @@ export const VALVE_PROPERTIES_PRESENTER = {
                 'Coeficiente de perda K',
                 (validated) => { comp.setCoeficientePerda(validated); }
             );
-        });
-        bind('input-perda-estrangulamento-valvula', 'change', (event) => {
-            if (!parametrosAvancadosEditaveis()) {
-                event.target.checked = comp.considerarPerdaEstrangulamento === true;
-                sincronizarBloqueioSetpoint();
-                return;
-            }
-            comp.setConsiderarPerdaEstrangulamento?.(event.target.checked);
-            notifyPanelRefresh();
         });
         bind('input-caracteristica-valvula', 'change', (event) => {
             if (!parametrosAvancadosEditaveis()) {
@@ -528,9 +511,6 @@ export const VALVE_PROPERTIES_PRESENTER = {
                 if (caracteristicaInput && !isActive(caracteristicaInput)) caracteristicaInput.value = comp.tipoCaracteristica;
                 updateValveCoefficientInput(comp, cvInput, unidadeCoeficienteInput, coeficienteLabel);
                 if (perdaInput && !isActive(perdaInput)) perdaInput.value = comp.perdaLocalK.toFixed(3);
-                if (perdaEstrangulamentoInput && !isActive(perdaEstrangulamentoInput)) {
-                    perdaEstrangulamentoInput.checked = comp.considerarPerdaEstrangulamento === true;
-                }
                 if (rangeabilidadeInput && !isActive(rangeabilidadeInput)) rangeabilidadeInput.value = comp.rangeabilidade;
                 if (cursoInput && !isActive(cursoInput)) cursoInput.value = comp.tempoCursoSegundos;
                 if (atrasoAtuadorInput && !isActive(atrasoAtuadorInput)) atrasoAtuadorInput.value = comp.atrasoAtuadorS ?? 0;

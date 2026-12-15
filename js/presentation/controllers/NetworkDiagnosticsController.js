@@ -10,6 +10,7 @@ const SOLVER_DIAGNOSTIC_MESSAGES = Object.freeze({
     pump_beyond_curve: (tags) => `Bomba além do fim da curva${tags}: ela não soma carga, dissipa como uma resistência.`,
     pump_shutoff: (tags) => `Bomba ligada sem vazão${tags}: toda a potência no eixo aquece o líquido parado na carcaça.`,
     pump_low_flow_heating: (tags) => `Vazão abaixo da mínima térmica${tags}: o líquido aquecido pelas perdas da bomba já não teria NPSH suficiente.`,
+    global_vapor_floor: (tags) => `Pressão chegou à de vapor${tags}: a coluna de líquido se rompe e a vazão fica limitada pelo trecho de montante (sifão ou sucção alta demais).`,
     global_below_vapor_pressure: (tags) => `Pressão abaixo da pressão de vapor${tags}: haveria cavitação ou separação de coluna.`
 });
 

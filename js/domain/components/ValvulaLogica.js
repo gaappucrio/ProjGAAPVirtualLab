@@ -20,7 +20,6 @@ const MIN_PONTOS_TABELA_CARACTERISTICA = 2;
 const MAX_PONTOS_TABELA_CARACTERISTICA = 100;
 const LIMIAR_FECHAMENTO_PERCENTUAL = 0.05;
 const LIMIAR_FECHAMENTO_NORMALIZADO = LIMIAR_FECHAMENTO_PERCENTUAL / 100;
-const CONSIDERAR_PERDA_ESTRANGULAMENTO_PADRAO = false;
 
 export const VALVE_FLOW_COEFFICIENT_UNITS = Object.freeze({
     CV: 'cv',
@@ -33,7 +32,6 @@ export const VALVE_PROFILE_DEFINITIONS = Object.freeze({
         tipoCaracteristica: 'equal_percentage',
         cv: 160.0,
         perdaLocalK: 0,
-        considerarPerdaEstrangulamento: CONSIDERAR_PERDA_ESTRANGULAMENTO_PADRAO,
         rangeabilidade: 30,
         tempoCursoSegundos: 6.0
     }),
@@ -42,7 +40,6 @@ export const VALVE_PROFILE_DEFINITIONS = Object.freeze({
         tipoCaracteristica: 'linear',
         cv: 220.0,
         perdaLocalK: 0,
-        considerarPerdaEstrangulamento: CONSIDERAR_PERDA_ESTRANGULAMENTO_PADRAO,
         rangeabilidade: 50,
         tempoCursoSegundos: 4.0
     }),
@@ -51,7 +48,6 @@ export const VALVE_PROFILE_DEFINITIONS = Object.freeze({
         tipoCaracteristica: 'quick_opening',
         cv: 280.0,
         perdaLocalK: 0,
-        considerarPerdaEstrangulamento: CONSIDERAR_PERDA_ESTRANGULAMENTO_PADRAO,
         rangeabilidade: 15,
         tempoCursoSegundos: 2.0
     }),
@@ -170,7 +166,6 @@ export class ValvulaLogica extends ComponenteFisico {
         this.cv = perfilPadrao.cv;
         this.unidadeCoeficienteVazao = VALVE_FLOW_COEFFICIENT_UNITS.CV;
         this.perdaLocalK = perfilPadrao.perdaLocalK;
-        this.considerarPerdaEstrangulamento = perfilPadrao.considerarPerdaEstrangulamento;
         this.perfilCaracteristica = perfilPadrao.id;
         this.tipoCaracteristica = perfilPadrao.tipoCaracteristica;
         this.rangeabilidade = perfilPadrao.rangeabilidade;
@@ -194,7 +189,6 @@ export class ValvulaLogica extends ComponenteFisico {
             cv: this.cv,
             unidadeCoeficienteVazao: this.unidadeCoeficienteVazao,
             perdaLocalK: this.perdaLocalK,
-            considerarPerdaEstrangulamento: this.considerarPerdaEstrangulamento,
             perfilCaracteristica: this.perfilCaracteristica,
             tipoCaracteristica: this.tipoCaracteristica,
             tabelaCaracteristica: copiarTabelaCaracteristica(this.tabelaCaracteristica),
@@ -269,8 +263,6 @@ export class ValvulaLogica extends ComponenteFisico {
                 hydraulicAreaM2: 0,
                 localLossCoeff: 1e6,
                 lossFromCv: 0,
-                throttlingLoss: 0,
-                appliedThrottlingLoss: 0
             };
         }
 
@@ -280,15 +272,13 @@ export class ValvulaLogica extends ComponenteFisico {
         const effectiveCv = this.cv * characteristicFactor;
         const hydraulicAreaFactor = clamp((0.2 + (0.8 * characteristicFactor)), FATOR_MINIMO_AREA, 1);
         const hydraulicAreaM2 = this.getAreaConexaoM2() * hydraulicAreaFactor;
-        const throttlingLoss = Math.max(0, (1 / Math.max(FATOR_MINIMO_AREA, characteristicFactor)) - 1);
         const lossFromCv = cvToLossCoeff(effectiveCv, hydraulicAreaM2);
-        const appliedThrottlingLoss = this.considerarPerdaEstrangulamento ? throttlingLoss : 0;
         // perdaLocalK é o K da conexão (referido à área do cano); o solver usa K na área estrangulada,
         // então ele é reescalado por (A_estrangulada / A_cano)². Assim a perda do K não depende da abertura.
         const areaConexaoM2 = this.getAreaConexaoM2();
         const razaoAreas = areaConexaoM2 > 0 ? hydraulicAreaM2 / areaConexaoM2 : 1;
         const perdaLocalKNaAreaHidraulica = this.perdaLocalK * razaoAreas * razaoAreas;
-        const localLossCoeff = Math.max(0, perdaLocalKNaAreaHidraulica + appliedThrottlingLoss + lossFromCv);
+        const localLossCoeff = Math.max(0, perdaLocalKNaAreaHidraulica + lossFromCv);
 
         return {
             opening: aberturaNormalizada,
@@ -297,8 +287,6 @@ export class ValvulaLogica extends ComponenteFisico {
             hydraulicAreaM2,
             localLossCoeff,
             lossFromCv,
-            throttlingLoss,
-            appliedThrottlingLoss
         };
     }
 
@@ -392,7 +380,6 @@ export class ValvulaLogica extends ComponenteFisico {
         this._parametrosManuaisControleNivel.cv = this.cv;
         this._parametrosManuaisControleNivel.unidadeCoeficienteVazao = this.unidadeCoeficienteVazao;
         this._parametrosManuaisControleNivel.perdaLocalK = this.perdaLocalK;
-        this._parametrosManuaisControleNivel.considerarPerdaEstrangulamento = this.considerarPerdaEstrangulamento;
         this._parametrosManuaisControleNivel.perfilCaracteristica = this.perfilCaracteristica;
         this._parametrosManuaisControleNivel.tipoCaracteristica = this.tipoCaracteristica;
         this._parametrosManuaisControleNivel.tabelaCaracteristica = copiarTabelaCaracteristica(this.tabelaCaracteristica);
@@ -410,7 +397,6 @@ export class ValvulaLogica extends ComponenteFisico {
         this.tipoCaracteristica = perfil.tipoCaracteristica;
         this.cv = perfil.cv;
         this.perdaLocalK = perfil.perdaLocalK;
-        this.considerarPerdaEstrangulamento = perfil.considerarPerdaEstrangulamento ?? CONSIDERAR_PERDA_ESTRANGULAMENTO_PADRAO;
         this.rangeabilidade = perfil.rangeabilidade;
         this.tempoCursoSegundos = perfil.tempoCursoSegundos;
     }
@@ -453,18 +439,6 @@ export class ValvulaLogica extends ComponenteFisico {
 
         const numero = Number(valor);
         this.perdaLocalK = clamp(Number.isFinite(numero) ? numero : 0, 0, 100);
-        this._marcarPerfilPersonalizado(options);
-        this._notificarEstado();
-        return true;
-    }
-
-    setConsiderarPerdaEstrangulamento(valor, options = {}) {
-        if (!this._podeEditarParametros(options)) return false;
-
-        this.considerarPerdaEstrangulamento = valor === true
-            || valor === 'true'
-            || valor === '1'
-            || valor === 1;
         this._marcarPerfilPersonalizado(options);
         this._notificarEstado();
         return true;
@@ -533,7 +507,6 @@ export class ValvulaLogica extends ComponenteFisico {
                 cv: this.cv,
                 unidadeCoeficienteVazao: this.unidadeCoeficienteVazao,
                 perdaLocalK: this.perdaLocalK,
-                considerarPerdaEstrangulamento: this.considerarPerdaEstrangulamento,
                 perfilCaracteristica: this.perfilCaracteristica,
                 tipoCaracteristica: this.tipoCaracteristica,
                 tabelaCaracteristica: copiarTabelaCaracteristica(this.tabelaCaracteristica),
@@ -572,7 +545,6 @@ export class ValvulaLogica extends ComponenteFisico {
             this.cv = this._parametrosManuaisControleNivel.cv;
             this.unidadeCoeficienteVazao = normalizarUnidadeCoeficienteVazao(this._parametrosManuaisControleNivel.unidadeCoeficienteVazao);
             this.perdaLocalK = this._parametrosManuaisControleNivel.perdaLocalK;
-            this.considerarPerdaEstrangulamento = this._parametrosManuaisControleNivel.considerarPerdaEstrangulamento === true;
             this.perfilCaracteristica = this._parametrosManuaisControleNivel.perfilCaracteristica;
             this.tipoCaracteristica = this._parametrosManuaisControleNivel.tipoCaracteristica;
             this.tabelaCaracteristica = copiarTabelaCaracteristica(this._parametrosManuaisControleNivel.tabelaCaracteristica);

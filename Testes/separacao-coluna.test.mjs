@@ -257,3 +257,40 @@ test('golpe de aríete a jusante de vaso passante (padrão): cavidade abre no bo
     assert.ok(pressaoMinimaBar >= pvGauge - 1e-6, `pressão mínima ${pressaoMinimaBar} bar abaixo da Pv ${pvGauge}`);
     assert.deepEqual(violacoes.map((v) => `${v.regra}@${v.onde}`), []);
 });
+
+test('trocador com cavidade na porta de entrada: balanço térmico usa a vazão interna e o estado some ao colapsar', () => {
+    // Sifão partindo do repouso com o trocador (K = 0) na crista: a aceleração abre a cavidade em in1, e o
+    // cano de entrada traz menos do que atravessa o trocador. Só a corrente 1 está ligada (reset parcial).
+    const engine = new SistemaSimulacao();
+    engine.isRunning = true;
+    engine.usarAlturaRelativa = true;
+    const tanque = new TanqueLogico('T-hx', 'T-hx', 0, 800);
+    tanque.capacidadeMaxima = 100000;
+    tanque.volumeAtual = 50000;
+    const trocador = new TrocadorCalorLogico('HX-cav', 'HX-cav', 200, 800 - (9 * 80));
+    trocador.perdaLocalK = 0;
+    trocador.temperaturaServicoC = 60;
+    const dreno = new DrenoLogico('D-hx', 'D-hx', 400, 800 + (15 * 80));
+    [tanque, trocador, dreno].forEach((c) => engine.add(c));
+    const entrada = conectar(engine, tanque, trocador, { comprimentoM: 20, targetEndpoint: { portId: 'in1', portType: 'in' } });
+    const saida = conectar(engine, trocador, dreno, { comprimentoM: 20, sourceEndpoint: { portId: 'out1', portType: 'out' } });
+
+    engine.tickPipeline.advance(0.1);
+    const cavidade = trocador.estadoHidraulico.cavidadePorPorta?.in1;
+    assert.ok(cavidade?.volumeL > 0, 'cenário: cavidade aberta na porta de entrada');
+    const qEntrada = engine.getConnectionState(entrada).flowLps;
+    const qSaida = engine.getConnectionState(saida).flowLps;
+    assert.ok(qSaida > qEntrada + 0.1, `atravessa mais do que entra: ${qEntrada} × ${qSaida}`);
+    approx(trocador.vazao1Lps, qSaida, 1e-9, 'vazão da corrente 1 = vazão interna');
+    approx(trocador.vazaoMassaKgS, (qSaida / 1000) * trocador.getFluidoEntradaMisturadoPorPorta('in1').densidade, 1e-9, 'vazão mássica da corrente');
+
+    let verificados = 0;
+    advance(engine, 3, 0.1, () => {
+        // No passo do colapso a cavidade ainda é registrada (volume zerado dentro do passo); depois some.
+        if (Object.keys(trocador.estadoHidraulico.cavidadePorPorta || {}).length > 0) return;
+        verificados += 1;
+        assert.deepEqual(checkInvariants(engine).filter((v) => v.regra === 'BALANCO_PASSANTE'), [], 'sem cavidade antiga no balanço');
+        approx(trocador.vazao1Lps, engine.getConnectionState(entrada).flowLps, 1e-9, 'sem cavidade, a vazão é a do cano');
+    });
+    assert.ok(verificados > 10, `passos sem cavidade verificados: ${verificados}`);
+});

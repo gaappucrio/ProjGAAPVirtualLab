@@ -67,6 +67,10 @@ const PUMP_CURVE_RANGE_TOLERANCE = 1e-4;
 const MIN_TANK_GAS_SLOPE_BAR_PER_L = 1e-3;
 const CAVITY_MAX_PIPE_VOLUME_FRACTION = 1;
 const CAVITY_MIN_VOLUME_L = 1e-9;
+// Ramos que podem escoar parcialmente cheios a jusante do piso de vapor (bomba e ramos internos do tanque não).
+const VAPOR_FLOOR_LINK_KINDS = new Set(['connection', 'valve', 'hx']);
+// Fluido da fronteira "igual" ao do nó (sem aquecimento no caminho) para efeito do piso de vapor.
+const VAPOR_FLOOR_VAPOR_TOLERANCE_BAR = 1e-4;
 // Projeção de norma mínima nos ramos planos (cano de 0 m, trocador com K = 0, bomba de ΔP fixo).
 const FLAT_PROJECTION_MIN_CHANGE_LPS = 1e-9;
 const FLAT_PROJECTION_NOISE_LPS = 1e-8;
@@ -474,7 +478,7 @@ export class GlobalHydraulicSolver {
     // Plano pela estrutura do modelo (e não pela derivada local, que em Q = 0 confunde uma válvula aberta
     // com um ramo sem perda e não enxerga a bomba de ΔP fixo parada na borda do fluxo reverso).
     isStructurallyFlatLink(link) {
-        if (!link.open) return false;
+        if (!link.open || link.vaporFloorFlowImposed) return false;
         if (link.kind === 'tank-passthrough') return true;
         if (link.kind === 'connection') {
             return link.inertanceBarPerLpsPerS === 0
@@ -1250,7 +1254,8 @@ export class GlobalHydraulicSolver {
 
     // Sem nenhum ramo aberto chegando à sucção, a bomba não tem líquido para bombear.
     pumpHasOpenSupply(network, pumpLink) {
-        return network.links.some((link) => link.open && link.to === pumpLink.from);
+        return network.links.some((link) => link.to === pumpLink.from
+            && (link.open || (link.appliedCapLps != null && link.appliedCapLps > EPSILON_FLOW)));
     }
 
     pumpBoostBar(link, flowLps, cavitationFactor = link.cavitationFactor) {
@@ -1315,7 +1320,8 @@ export class GlobalHydraulicSolver {
                 injectionLps: 0,
                 capped: false,
                 cavity: pinned,
-                cavitySaturated: false
+                cavitySaturated: false,
+                vaporFloor: false
             });
         });
         // Vaso fechado já no limite (gás no piso): sem espaço, o colchão começa travado. Partir dele
@@ -1414,6 +1420,7 @@ export class GlobalHydraulicSolver {
             });
         }
 
+        this.restoreVaporFloorFlows(network, flows, nodeState);
         return { flows, pressures, nodeState };
     }
 
@@ -1423,10 +1430,10 @@ export class GlobalHydraulicSolver {
         const parts = [];
         network.nodes.forEach((node) => {
             const state = nodeState.get(node.id);
-            parts.push(`${node.id}|${state.fixed ? 1 : 0}${state.capped ? 1 : 0}${state.monitoring ? 1 : 0}${state.relieving ? 1 : 0}${state.cavity ? 1 : 0}${state.cavitySaturated ? 1 : 0}|${state.injectionLps.toFixed(6)}`);
+            parts.push(`${node.id}|${state.fixed ? 1 : 0}${state.capped ? 1 : 0}${state.monitoring ? 1 : 0}${state.relieving ? 1 : 0}${state.cavity ? 1 : 0}${state.cavitySaturated ? 1 : 0}${state.vaporFloor ? 1 : 0}|${state.injectionLps.toFixed(6)}`);
         });
         network.links.forEach((link) => {
-            parts.push(`${link.index}|${link.open ? 1 : 0}|${link.appliedCapLps == null ? '-' : link.appliedCapLps.toFixed(6)}`);
+            parts.push(`${link.index}|${link.open ? 1 : 0}|${link.appliedCapLps == null ? '-' : link.appliedCapLps.toFixed(6)}|${link.vaporFloorNodeId ?? '-'}`);
         });
         return parts.join(';');
     }
@@ -1434,7 +1441,7 @@ export class GlobalHydraulicSolver {
     snapshotActiveSet(network, nodeState) {
         return {
             nodes: new Map([...nodeState.entries()].map(([nodeId, state]) => [nodeId, { ...state }])),
-            links: network.links.map((link) => ({ open: link.open, appliedCapLps: link.appliedCapLps }))
+            links: network.links.map((link) => ({ open: link.open, appliedCapLps: link.appliedCapLps, vaporFloorNodeId: link.vaporFloorNodeId }))
         };
     }
 
@@ -1443,6 +1450,7 @@ export class GlobalHydraulicSolver {
         network.links.forEach((link, index) => {
             link.open = snapshot.links[index].open;
             link.appliedCapLps = snapshot.links[index].appliedCapLps;
+            link.vaporFloorNodeId = snapshot.links[index].vaporFloorNodeId;
         });
     }
 
@@ -1781,8 +1789,194 @@ export class GlobalHydraulicSolver {
         if (this.updateTankCushionCaps(network, flows, pressures, nodeState)) changed = true;
         if (this.updateReliefValves(network, flows, pressures, nodeState)) changed = true;
         if (this.updateColumnSeparation(network, flows, pressures, nodeState)) changed = true;
+        if (this.updateVaporFloors(network, flows, pressures, nodeState)) changed = true;
         if (this.releaseConflictingCaps(network, flows, nodeState)) changed = true;
         return changed;
+    }
+
+    // Piso de pressão de vapor (regime permanente): o líquido não aguenta tração, então um nó interno que
+    // a solução monofásica levaria abaixo de P_vap por razão estática (sifão acima de ~10 m, sucção alta,
+    // fluido quente) fica preso em P_vap, e a coluna se rompe ali. O lado de montante entrega o que
+    // consegue até P_vap; os ramos de jusante escoam parcialmente cheios com essa mesma vazão (vazão
+    // imposta, injeções iguais e opostas nas pontas, sem criar massa) e a queda que sobra é a do trecho
+    // em queda livre. A separação puxada por inércia continua com a cavidade (updateColumnSeparation).
+    // Solta quando o cano cheio, com P_vap na entrada, não daria conta da vazão (a pressão voltaria acima).
+    updateVaporFloors(network, flows, pressures, nodeState) {
+        let changed = false;
+        const applyInjection = (link, flowLps) => {
+            nodeState.get(link.from).injectionLps -= flowLps;
+            nodeState.get(link.to).injectionLps += flowLps;
+        };
+        const boundariesByGroup = this.vaporFloorBoundaryGroups(network);
+        network.nodes.forEach((node) => {
+            if (!this.isVaporFloorEligible(node)) return;
+            const state = nodeState.get(node.id);
+            if (state.cavity || state.cavitySaturated || state.relieving || state.capped) return;
+            const cappedLinks = network.links.filter((link) => link.vaporFloorNodeId === node.id && link.appliedCapLps != null);
+
+            if (state.vaporFloor) {
+                const link = cappedLinks[0];
+                const release = !link || (node.vaporGaugeBar - (pressures.get(link.to) ?? 0))
+                    < this.evaluateLink(link, link.appliedCapLps) - STATUS_PRESSURE_TOLERANCE_BAR;
+                if (release) {
+                    this.releaseVaporFloor(network, node.id, flows, nodeState);
+                    changed = true;
+                    return;
+                }
+                // Sai pelo ramo de jusante o que chega ao nó: ramos abertos e também ramos de vazão imposta
+                // de montante (outro piso em cascata, teto de vaso), que entram como injeção no nó.
+                const inflowLps = Math.max(0, this.nodeImbalanceLps(network, node.id, flows, state) + link.appliedCapLps);
+                if (Math.abs(inflowLps - link.appliedCapLps) <= STATUS_FLOW_TOLERANCE_LPS) return;
+                applyInjection(link, inflowLps - link.appliedCapLps);
+                link.appliedCapLps = inflowLps;
+                changed = true;
+                return;
+            }
+
+            if (state.fixed) return;
+            const pressureBar = pressures.get(node.id) ?? state.pressureBar;
+            if (!(pressureBar < node.vaporGaugeBar - STATUS_PRESSURE_TOLERANCE_BAR)) return;
+            // Ruptura mecânica, não ebulição: alguma fronteira do mesmo grupo conectado, com o mesmo líquido
+            // (P_vap igual ou maior, ou seja, sem aquecimento no caminho), tem pressão acima da P_vap do nó.
+            // Senão o líquido chega ao nó acima da saturação (aquecido num trocador, fonte em vácuo): é flash
+            // com escoamento bifásico, que segue monofásico com o aviso (pendência do flash completo).
+            const mechanical = (boundariesByGroup.get(node.id) || []).some((boundary) =>
+                boundary.pressureBar > node.vaporGaugeBar + STATUS_PRESSURE_TOLERANCE_BAR
+                && boundary.vaporGaugeBar >= node.vaporGaugeBar - VAPOR_FLOOR_VAPOR_TOLERANCE_BAR);
+            if (!mechanical) return;
+            const outflowLinks = network.links.filter((link) => link.open && link.from === node.id && flows[link.index] > 0);
+            // Um único ramo passivo de saída: numa bifurcação a divisão entre trechos em queda livre não tem
+            // lei simples, e na sucção da bomba quem limita é o fator de cavitação.
+            if (outflowLinks.length !== 1 || !VAPOR_FLOOR_LINK_KINDS.has(outflowLinks[0].kind)) return;
+            if (network.links.some((link) => link.open && link.to === node.id && link.kind === 'pump')) return;
+            // A jusante precisa de uma pressão fixa que receba a vazão imposta (dreno monitor ou vaso
+            // travado não recebem: o teto seria solto e o conjunto ativo ciclaria) e não pode haver bomba.
+            const downstream = this.inspectVaporFloorDownstream(network, outflowLinks[0].to, nodeState);
+            if (downstream.pump || !downstream.fixedBoundary) return;
+            outflowLinks.forEach((link) => {
+                const capLps = flows[link.index];
+                link.appliedCapLps = capLps;
+                link.vaporFloorNodeId = node.id;
+                link.open = false;
+                flows[link.index] = 0;
+                applyInjection(link, capLps);
+            });
+            state.vaporFloor = true;
+            state.fixed = true;
+            state.pressureBar = node.vaporGaugeBar;
+            changed = true;
+        });
+        return changed;
+    }
+
+    releaseVaporFloor(network, nodeId, flows, nodeState) {
+        network.links.forEach((link) => {
+            if (link.vaporFloorNodeId !== nodeId) return;
+            if (link.appliedCapLps != null) {
+                nodeState.get(link.from).injectionLps += link.appliedCapLps;
+                nodeState.get(link.to).injectionLps -= link.appliedCapLps;
+                flows[link.index] = link.appliedCapLps;
+                link.appliedCapLps = null;
+                link.open = true;
+            }
+            link.vaporFloorNodeId = null;
+        });
+        const state = nodeState.get(nodeId);
+        if (state) {
+            state.vaporFloor = false;
+            state.fixed = false;
+        }
+    }
+
+    // Para cada nó, as fronteiras de pressão do mesmo grupo conectado (pela topologia, aberta ou não),
+    // com a pressão e a P_vap do fluido nelas.
+    vaporFloorBoundaryGroups(network) {
+        const neighbors = new Map();
+        const connect = (a, b) => {
+            if (!neighbors.has(a)) neighbors.set(a, []);
+            neighbors.get(a).push(b);
+        };
+        network.links.forEach((link) => {
+            connect(link.from, link.to);
+            connect(link.to, link.from);
+        });
+        const result = new Map();
+        const visited = new Set();
+        network.nodes.forEach((start) => {
+            if (visited.has(start.id)) return;
+            const group = [];
+            const queue = [start.id];
+            visited.add(start.id);
+            while (queue.length > 0) {
+                const nodeId = queue.pop();
+                group.push(nodeId);
+                (neighbors.get(nodeId) || []).forEach((nextId) => {
+                    if (visited.has(nextId)) return;
+                    visited.add(nextId);
+                    queue.push(nextId);
+                });
+            }
+            const boundaries = group
+                .map((nodeId) => network.nodes.get(nodeId))
+                .filter((node) => node && node.fixedPressureBar !== null)
+                .map((node) => ({ pressureBar: node.fixedPressureBar, vaporGaugeBar: node.vaporGaugeBar }));
+            group.forEach((nodeId) => result.set(nodeId, boundaries));
+        });
+        return result;
+    }
+
+    // Segue os ramos no sentido do escoamento a partir de startNodeId até nós de pressão fixa no estado
+    // atual: { pump: há bomba no caminho, fixedBoundary: chega a alguma pressão fixa }.
+    inspectVaporFloorDownstream(network, startNodeId, nodeState) {
+        const visited = new Set([startNodeId]);
+        const queue = [startNodeId];
+        let fixedBoundary = false;
+        while (queue.length > 0) {
+            const nodeId = queue.pop();
+            if (nodeState.get(nodeId)?.fixed) {
+                fixedBoundary = true;
+                continue;
+            }
+            for (const link of network.links) {
+                if (link.from !== nodeId || link.forcedClosed) continue;
+                if (link.kind === 'pump') return { pump: true, fixedBoundary };
+                if (visited.has(link.to)) continue;
+                visited.add(link.to);
+                queue.push(link.to);
+            }
+        }
+        return { pump: false, fixedBoundary };
+    }
+
+    // Nó interno da rede (sem pressão própria e sem nível de tanque), o mesmo critério da cavidade, mas
+    // sem exigir cano com inércia: a separação estática não depende do comprimento do cano.
+    isVaporFloorEligible(node) {
+        const tankWithLevel = node.component instanceof TanqueLogico
+            && !node.component.isPassante?.(this.context.usarTanqueReal);
+        return node.fixedPressureBar === null && node.boundaryKind === null && !tankWithLevel
+            && Number.isFinite(node.vaporGaugeBar);
+    }
+
+    // Depois de resolvida a rede, os ramos de jusante do piso de vapor mostram a vazão imposta.
+    restoreVaporFloorFlows(network, flows, nodeState) {
+        const tags = [];
+        network.links.forEach((link) => {
+            if (link.vaporFloorNodeId == null || link.appliedCapLps == null) return;
+            if (!nodeState.get(link.vaporFloorNodeId)?.vaporFloor) return;
+            flows[link.index] = link.appliedCapLps;
+            link.open = true;
+            link.vaporFloorFlowImposed = true;
+            const tag = network.nodes.get(link.vaporFloorNodeId)?.component?.tag;
+            if (tag && !tags.includes(tag)) tags.push(tag);
+        });
+        if (tags.length > 0) {
+            this.metrics.lastDiagnostics.push({
+                code: 'global_vapor_floor',
+                severity: 'warning',
+                componentTags: tags,
+                message: `Pressão chegou à de vapor em ${tags.join(', ')}: a coluna se rompe ali e a vazão fica limitada pelo trecho de montante.`
+            });
+        }
     }
 
     // Vazão que um nó deixa de equilibrar (entra − sai + injeção). Num nó de pressão fixa é o que a
@@ -1878,6 +2072,11 @@ export class GlobalHydraulicSolver {
                 changed = true;
             });
             const releaseLinks = (links) => links.forEach((link) => {
+                if (link.vaporFloorNodeId != null) {
+                    if (link.appliedCapLps != null) this.releaseVaporFloor(network, link.vaporFloorNodeId, flows, nodeState);
+                    changed = true;
+                    return;
+                }
                 nodeState.get(link.from).injectionLps += link.appliedCapLps;
                 nodeState.get(link.to).injectionLps -= link.appliedCapLps;
                 flows[link.index] = link.appliedCapLps;
@@ -2016,7 +2215,9 @@ export class GlobalHydraulicSolver {
             const pipeInletPressureBar = fromPressureBar - sourceLossBar;
             const pipeOutletPressureBar = toPressureBar + targetLossBar;
             // Inclui a parcela inercial (aceleração do fluido); em regime permanente é só atrito e perdas locais.
-            const pipePressureDropBar = activeFlowLps > 0
+            // Trecho a jusante do piso de vapor escoa parcialmente cheio, em queda livre na P_vap: a sobra de
+            // carga não é perda por atrito (o perfil do cano não pode descer abaixo da P_vap).
+            const pipePressureDropBar = activeFlowLps > 0 && !link.vaporFloorFlowImposed
                 ? pipeInletPressureBar + link.staticHeadBar - pipeOutletPressureBar
                 : 0;
             const lossSlope = activeFlowLps > 0

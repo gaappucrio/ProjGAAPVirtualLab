@@ -716,7 +716,7 @@ test('valvula aberta com K zero aplica apenas a perda física do Cv', () => {
     assert.ok(parametrosCvAlto.localLossCoeff < parametros.localLossCoeff, 'Cv maior deve reduzir a perda da válvula');
 });
 
-test('perda de estrangulamento da valvula e opcional e separada do Cv', () => {
+test('perda da valvula vem so do Cv efetivo e do K, sem estrangulamento extra', () => {
     const valvula = new ValvulaLogica('V-throttle', 'V-throttle', 0, 0);
     valvula.aplicarPerfilCaracteristica('custom');
     valvula.setCoeficienteVazao(280);
@@ -724,34 +724,10 @@ test('perda de estrangulamento da valvula e opcional e separada do Cv', () => {
     valvula.setTipoCaracteristica('quick_opening');
     valvula.aberturaEfetiva = 50;
 
-    const semEstrangulamento = valvula.getParametrosHidraulicos();
-    assert.equal(valvula.considerarPerdaEstrangulamento, false);
-    approx(semEstrangulamento.appliedThrottlingLoss, 0, 1e-12, 'Estrangulamento desligado nao soma K');
-    approx(
-        semEstrangulamento.localLossCoeff,
-        semEstrangulamento.lossFromCv,
-        1e-12,
-        'Modo padrao usa Cv efetivo sem K extra de estrangulamento'
-    );
-
-    assert.equal(valvula.setConsiderarPerdaEstrangulamento(true), true);
-    const comEstrangulamento = valvula.getParametrosHidraulicos();
-    approx(
-        comEstrangulamento.appliedThrottlingLoss,
-        comEstrangulamento.throttlingLoss,
-        1e-12,
-        'Toggle ligado aplica o K de estrangulamento calculado'
-    );
-    approx(
-        comEstrangulamento.localLossCoeff,
-        comEstrangulamento.lossFromCv + comEstrangulamento.throttlingLoss,
-        1e-12,
-        'K total soma Cv e estrangulamento quando habilitado'
-    );
-    assert.ok(
-        comEstrangulamento.localLossCoeff > semEstrangulamento.localLossCoeff,
-        'Estrangulamento habilitado aumenta a restricao'
-    );
+    const parametros = valvula.getParametrosHidraulicos();
+    approx(parametros.localLossCoeff, parametros.lossFromCv, 1e-12, 'K total = K do Cv efetivo (o Kv já representa o estrangulamento)');
+    assert.equal('throttlingLoss' in parametros, false);
+    assert.equal('considerarPerdaEstrangulamento' in valvula, false);
 });
 
 test('coeficiente da valvula alterna entre Cv e Kv sem mudar a fisica', () => {
@@ -893,11 +869,6 @@ test('perfis da válvula aplicam propriedades e modo personalizado libera ediç�
     assert.equal(valvula.tipoCaracteristica, perfilRapido.tipoCaracteristica);
     approx(valvula.cv, perfilRapido.cv, 1e-12, 'Cv do perfil de abertura rápida');
     approx(valvula.perdaLocalK, perfilRapido.perdaLocalK, 1e-12, 'K do perfil de abertura rápida');
-    assert.equal(
-        valvula.considerarPerdaEstrangulamento,
-        perfilRapido.considerarPerdaEstrangulamento,
-        'Modo de estrangulamento do perfil de abertura rapida'
-    );
     assert.equal(valvula.rangeabilidade, perfilRapido.rangeabilidade);
     assert.equal(valvula.tempoCursoSegundos, perfilRapido.tempoCursoSegundos);
 
@@ -933,7 +904,6 @@ test('controle de nível modula abertura sem redesenhar Cv ou K da válvula', ()
     valvula.aplicarPerfilCaracteristica('custom');
     valvula.setCoeficienteVazao(7);
     valvula.setCoeficientePerda(1.3);
-    valvula.setConsiderarPerdaEstrangulamento(true);
     valvula.setTipoCaracteristica('equal_percentage');
     valvula.setRangeabilidade(120);
     valvula.setTempoCurso(1.5);
@@ -946,7 +916,6 @@ test('controle de nível modula abertura sem redesenhar Cv ou K da válvula', ()
     assert.equal(valvula.perfilCaracteristica, 'custom');
     approx(valvula.cv, 7, 1e-12, 'Cv de projeto deve permanecer local e fixo durante o PA');
     approx(valvula.perdaLocalK, 1.3, 1e-12, 'K de projeto deve permanecer local e fixo durante o PA');
-    assert.equal(valvula.considerarPerdaEstrangulamento, true, 'Modo de estrangulamento permanece local durante o PA');
     assert.equal(valvula.tipoCaracteristica, 'equal_percentage');
     assert.equal(valvula.rangeabilidade, 120);
     assert.equal(valvula.tempoCursoSegundos, 1.5);
@@ -960,7 +929,6 @@ test('controle de nível modula abertura sem redesenhar Cv ou K da válvula', ()
     assert.equal(valvula.perfilCaracteristica, 'custom');
     approx(valvula.cv, 7, 1e-12, 'Aumento de demanda deve atuar pela abertura, nao por Cv global');
     approx(valvula.perdaLocalK, 1.3, 1e-12, 'Aumento de demanda nao deve reduzir K automaticamente');
-    assert.equal(valvula.considerarPerdaEstrangulamento, true, 'Aumento de demanda nao altera modo de estrangulamento');
     assert.equal(valvula.grauAbertura, 50);
 
     valvula.aplicarControleNivel({
@@ -973,7 +941,6 @@ test('controle de nível modula abertura sem redesenhar Cv ou K da válvula', ()
     assert.equal(valvula.tempoCursoSegundos, 1.5);
     approx(valvula.cv, 7, 1e-12, 'Alta demanda tambem nao deve reforcar Cv automaticamente');
     approx(valvula.perdaLocalK, 1.3, 1e-12, 'Alta demanda tambem nao deve reduzir K automaticamente');
-    assert.equal(valvula.considerarPerdaEstrangulamento, true, 'Alta demanda nao altera modo de estrangulamento');
     assert.equal(valvula.grauAbertura, 90);
 
     valvula.liberarControleNivel('T-01');
@@ -981,7 +948,6 @@ test('controle de nível modula abertura sem redesenhar Cv ou K da válvula', ()
     assert.equal(valvula.perfilCaracteristica, 'custom');
     approx(valvula.cv, 7, 1e-12, 'Cv restaurado após liberar controle de nível');
     approx(valvula.perdaLocalK, 1.3, 1e-12, 'K restaurado após liberar controle de nível');
-    assert.equal(valvula.considerarPerdaEstrangulamento, true, 'Modo de estrangulamento restaurado apos liberar controle de nivel');
     assert.equal(valvula.tipoCaracteristica, 'equal_percentage');
     assert.equal(valvula.rangeabilidade, 120);
     assert.equal(valvula.tempoCursoSegundos, 1.5);
@@ -2254,7 +2220,7 @@ test('K da válvula é cobrado na área do cano: a perda do K independe da abert
 
     [0.2, 0.5, 1].forEach((abertura) => {
         const parametros = valvula.getParametrosHidraulicos(abertura);
-        const kNaAreaEstrangulada = parametros.localLossCoeff - parametros.lossFromCv - parametros.appliedThrottlingLoss;
+        const kNaAreaEstrangulada = parametros.localLossCoeff - parametros.lossFromCv;
         const perdaDoK = pressureLossFromFlow(vazaoLps, parametros.hydraulicAreaM2, rho, kNaAreaEstrangulada);
         const perdaEsperada = pressureLossFromFlow(vazaoLps, areaCano, rho, 5);
         approx(perdaDoK, perdaEsperada, perdaEsperada * 1e-9, `Perda do K = 5·ρv²/2 no cano a ${abertura * 100}% de abertura`);

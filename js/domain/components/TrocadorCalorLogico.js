@@ -629,10 +629,31 @@ export class TrocadorCalorLogico extends ComponenteFisico {
         }));
     }
 
+    // Vazão que atravessa a corrente: com cavidade de vapor numa porta, a vazão interna (gravada pelo
+    // solver) difere da do cano de entrada; sem cavidade, é a do cano.
+    getVazaoCorrenteLps(streamId) {
+        const interna = this.estadoHidraulico?.vazaoInternaPorCorrente?.[streamId];
+        return Number.isFinite(interna) ? interna : this.getVazaoEntradaPorPorta(streamId === 2 ? 'in2' : 'in1');
+    }
+
+    // O reset parcial (só uma corrente ligada) também descarta a cavidade e a vazão interna da corrente:
+    // o solver as regrava no mesmo passo se a cavidade continuar aberta.
+    resetEstadoHidraulicoStream(streamId = 1) {
+        super.resetEstadoHidraulicoStream(streamId);
+        const stream = Number(streamId) === 2 ? 2 : 1;
+        if (this.estadoHidraulico.vazaoInternaPorCorrente) delete this.estadoHidraulico.vazaoInternaPorCorrente[stream];
+        const cavidades = this.estadoHidraulico.cavidadePorPorta;
+        if (cavidades) {
+            Object.keys(cavidades).forEach((porta) => {
+                if ((String(porta).endsWith('2') ? 2 : 1) === stream) delete cavidades[porta];
+            });
+        }
+    }
+
     sincronizarMetricasFisicas(fluidoFallback = null) {
         super.sincronizarMetricasFisicas();
-        this.vazao1Lps = this.getVazaoEntradaPorPorta('in1');
-        this.vazao2Lps = this.getVazaoEntradaPorPorta('in2');
+        this.vazao1Lps = this.getVazaoCorrenteLps(1);
+        this.vazao2Lps = this.getVazaoCorrenteLps(2);
         this.fluxoReal = this.vazao1Lps + this.vazao2Lps;
         
         const f1 = this.getFluidoEntradaMisturadoPorPorta('in1', fluidoFallback);

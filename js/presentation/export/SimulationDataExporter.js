@@ -124,9 +124,7 @@ export const COMPONENT_COLUMNS = [
     'Coeficiente exibido da válvula',
     'Coeficiente Kv',
     'Coeficiente de perda K',
-    'Perda de estrangulamento ativa',
     'K físico do Cv efetivo',
-    'K de estrangulamento aplicado',
     'K total efetivo da válvula',
     'Perfil da válvula',
     'Característica da válvula',
@@ -294,9 +292,7 @@ const EXPORT_LABELS_EN = {
     'Coeficiente exibido da válvula': 'Displayed valve coefficient',
     'Coeficiente Kv': 'Kv coefficient',
     'Coeficiente de perda K': 'K loss coefficient',
-    'Perda de estrangulamento ativa': 'Throttling loss active',
     'K físico do Cv efetivo': 'Physical K from effective Cv',
-    'K de estrangulamento aplicado': 'Applied throttling K',
     'K total efetivo da válvula': 'Total effective valve K',
     'Perfil da válvula': 'Valve profile',
     'Característica da válvula': 'Valve characteristic',
@@ -711,9 +707,7 @@ function buildComponentRow(component, engine = null) {
         row['Coeficiente exibido da válvula'] = numberValue(component.getCoeficienteVazaoNaUnidade?.(), 5);
         row['Coeficiente Kv'] = numberValue(component.getCoeficienteVazaoNaUnidade?.('kv'), 5);
         row['Coeficiente de perda K'] = numberValue(component.perdaLocalK, 5);
-        row['Perda de estrangulamento ativa'] = booleanValue(component.considerarPerdaEstrangulamento === true);
         row['K físico do Cv efetivo'] = numberValue(parametrosValvula?.lossFromCv, 5);
-        row['K de estrangulamento aplicado'] = numberValue(parametrosValvula?.appliedThrottlingLoss, 5);
         row['K total efetivo da válvula'] = numberValue(parametrosValvula?.localLossCoeff, 5);
         row['Perfil da válvula'] = component.perfilCaracteristica || '';
         row['Característica da válvula'] = component.tipoCaracteristica || '';
